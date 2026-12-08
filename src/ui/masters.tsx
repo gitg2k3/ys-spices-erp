@@ -1,0 +1,179 @@
+import { useState, type ReactNode } from 'react';
+import { Button } from '@astryxdesign/core/Button';
+import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
+import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import { FormLayout } from '@astryxdesign/core/FormLayout';
+import { HStack } from '@astryxdesign/core/HStack';
+import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
+import { NumberInput } from '@astryxdesign/core/NumberInput';
+import { Selector } from '@astryxdesign/core/Selector';
+import { Text } from '@astryxdesign/core/Text';
+import { TextArea } from '@astryxdesign/core/TextArea';
+import { TextInput } from '@astryxdesign/core/TextInput';
+import { VStack } from '@astryxdesign/core/VStack';
+import { useDb } from '../domain/store';
+import { saveGrade, saveItem, saveParty, saveSettings } from '../domain/services/masters';
+import type { Item, Party, QualityParam } from '../domain/types';
+import { Block, DataTable, Facts, Page, StatusLabel, inr, useAction, useCan } from './shared';
+import { ACTION_HELP, FIELD_HELP } from './help';
+
+/** Edit form in a dialog with Save / Cancel; the form's error shows inside the dialog. */
+function EditDialog({ title, isOpen, onClose, onSave, alert, children }: { title: string; isOpen: boolean; onClose: () => void; onSave: () => void; alert: ReactNode; children: ReactNode }) {
+  return (
+    <Dialog isOpen={isOpen} onOpenChange={(o) => !o && onClose()} purpose="form" width={520}>
+      <Layout
+        header={<DialogHeader title={title} onOpenChange={(o) => !o && onClose()} />}
+        content={
+          <LayoutContent padding={4}>
+            <VStack gap={4}>
+              {alert}
+              <FormLayout>{children}</FormLayout>
+            </VStack>
+          </LayoutContent>
+        }
+        footer={
+          <LayoutFooter hasDivider padding={4}>
+            <HStack gap={2} hAlign="end">
+              <Button label="Cancel" tooltip={ACTION_HELP['Cancel']} variant="ghost" onClick={onClose} />
+              <Button label="Save" tooltip={ACTION_HELP['Save']} variant="primary" onClick={onSave} />
+            </HStack>
+          </LayoutFooter>
+        }
+      />
+    </Dialog>
+  );
+}
+
+const blankParty = (kind: Party['kind']): Omit<Party, 'id'> => ({ kind, name: '', gstin: '', state: '', city: '', creditLimit: 0, termsDays: 30, active: true });
+
+export function PartiesPage({ kind }: { kind: Party['kind'] }) {
+  const db = useDb();
+  const canEdit = useCan('master.edit');
+  const { run, alert } = useAction();
+  const [editing, setEditing] = useState<{ id?: string; form: Omit<Party, 'id'> } | null>(null);
+  const form = editing?.form ?? blankParty(kind);
+  const setForm = (patch: Partial<Omit<Party, 'id'>>) => setEditing((e) => e && { ...e, form: { ...e.form, ...patch } });
+  const save = () => {
+    if (editing && run((d, role) => saveParty(d, role, editing.form, editing.id))) setEditing(null);
+  };
+  const noun = kind === 'supplier' ? 'supplier' : 'customer';
+  return (
+    <Page title={kind === 'supplier' ? 'Suppliers' : 'Customers'} actions={canEdit && <Button label={`New ${noun}`} tooltip={`Add a ${noun}`} variant="primary" onClick={() => setEditing({ form: blankParty(kind) })} />}>
+      <DataTable
+        columns={['Name', 'GSTIN', 'City', 'State', ...(kind === 'customer' ? ['Credit limit'] : []), 'Terms', 'Status', '']}
+        rows={db.parties.filter((p) => p.kind === kind).map((p) => ({
+          key: p.id,
+          cells: [
+            p.name, p.gstin || '—', p.city, p.state,
+            ...(kind === 'customer' ? [inr(p.creditLimit)] : []),
+            `${p.termsDays} days`,
+            <StatusLabel status={p.active ? 'Active' : 'Inactive'} />,
+            canEdit ? <Button label="Edit" tooltip={ACTION_HELP['Edit']} variant="ghost" size="sm" onClick={() => setEditing({ id: p.id, form: { ...p } })} /> : null,
+          ],
+        }))}
+      />
+      <EditDialog title={editing?.id ? `Edit ${form.name}` : `New ${noun}`} isOpen={editing !== null} onClose={() => setEditing(null)} onSave={save} alert={alert}>
+        <TextInput label="Name" isRequired value={form.name} onChange={(v) => setForm({ name: v })} />
+        <TextInput label="GSTIN" labelTooltip={FIELD_HELP['GSTIN']} isOptional value={form.gstin} onChange={(v) => setForm({ gstin: v.toUpperCase() })} />
+        <TextInput label="City" value={form.city} onChange={(v) => setForm({ city: v })} />
+        <TextInput label="State" labelTooltip={FIELD_HELP['State']} isRequired description="Same state as the company means CGST + SGST, otherwise IGST" value={form.state} onChange={(v) => setForm({ state: v })} />
+        {kind === 'customer' && <NumberInput label="Credit limit" labelTooltip={FIELD_HELP['Credit limit']} units="₹" min={0} value={form.creditLimit} onChange={(v) => setForm({ creditLimit: v })} />}
+        <NumberInput label="Payment terms" labelTooltip={FIELD_HELP['Payment terms']} units="days" min={0} isIntegerOnly value={form.termsDays} onChange={(v) => setForm({ termsDays: v })} />
+        <CheckboxInput label="Active" value={form.active} onChange={(v) => setForm({ active: v })} />
+      </EditDialog>
+    </Page>
+  );
+}
+
+const paramsToText = (ps: QualityParam[]) => ps.map((p) => `${p.name} | ${p.min ?? ''} | ${p.max ?? ''}`).join('\n');
+const textToParams = (t: string): QualityParam[] =>
+  t.split('\n').map((line) => line.split('|').map((s) => s.trim())).filter(([name]) => name).map(([name, min, max]) => ({ name, min: min ? Number(min) : undefined, max: max ? Number(max) : undefined }));
+
+const blankItem = (): Omit<Item, 'id'> => ({ sku: '', name: '', hsn: '', gstPct: 5, bagSizesKg: [], qualityParams: [], active: true });
+
+export function ItemsPage() {
+  const db = useDb();
+  const canEdit = useCan('master.edit');
+  const itemAction = useAction();
+  const gradeAction = useAction();
+  const [editing, setEditing] = useState<{ id?: string; form: Omit<Item, 'id'>; bags: string; params: string } | null>(null);
+  const [grade, setGrade] = useState<{ itemId: string; code: string; name: string } | null>(null);
+  const startEdit = (i?: Item) =>
+    setEditing({ id: i?.id, form: i ? { ...i } : blankItem(), bags: i?.bagSizesKg.join(', ') ?? '', params: paramsToText(i?.qualityParams ?? []) });
+  const set = (patch: Partial<NonNullable<typeof editing>>) => setEditing((e) => e && { ...e, ...patch });
+  const setForm = (patch: Partial<Omit<Item, 'id'>>) => setEditing((e) => e && { ...e, form: { ...e.form, ...patch } });
+  const save = () => {
+    if (!editing) return;
+    const input = { ...editing.form, bagSizesKg: editing.bags.split(',').map((b) => b.trim()).filter(Boolean).map(Number), qualityParams: textToParams(editing.params) };
+    if (itemAction.run((d, role) => saveItem(d, role, input, editing.id))) setEditing(null);
+  };
+  const saveNewGrade = () => {
+    if (grade && gradeAction.run((d, role) => saveGrade(d, role, grade))) setGrade(null);
+  };
+  return (
+    <Page
+      title="Items & Grades"
+      subtitle="GST % values are placeholders until the company's CA validates them."
+      actions={canEdit && <><Button label="New grade" tooltip={ACTION_HELP['New grade']} onClick={() => setGrade({ itemId: '', code: '', name: '' })} /><Button label="New item" tooltip={ACTION_HELP['New item']} variant="primary" onClick={() => startEdit()} /></>}>
+      <DataTable
+        columns={['SKU', 'Item', 'HSN', 'GST %', 'Bag sizes', 'Quality parameters', 'Grades', '']}
+        rows={db.items.map((i) => ({
+          key: i.id,
+          cells: [
+            i.sku,
+            <Text weight="medium">{i.name}{i.active ? '' : ' (inactive)'}</Text>,
+            i.hsn, i.gstPct,
+            i.bagSizesKg.map((b) => `${b} kg`).join(', ') || '—',
+            i.qualityParams.map((p) => `${p.name}${p.min !== undefined ? ` ≥${p.min}` : ''}${p.max !== undefined ? ` ≤${p.max}` : ''}`).join('; '),
+            db.grades.filter((g) => g.itemId === i.id).map((g) => g.code).join(', '),
+            canEdit ? <Button label="Edit" tooltip={ACTION_HELP['Edit']} variant="ghost" size="sm" onClick={() => startEdit(i)} /> : null,
+          ],
+        }))}
+      />
+      <EditDialog title={editing?.id ? `Edit ${editing.form.name}` : 'New item'} isOpen={editing !== null} onClose={() => setEditing(null)} onSave={save} alert={itemAction.alert}>
+        {editing && (
+          <>
+            <TextInput label="SKU" labelTooltip={FIELD_HELP['SKU']} isRequired value={editing.form.sku} onChange={(v) => setForm({ sku: v })} />
+            <TextInput label="Name" isRequired value={editing.form.name} onChange={(v) => setForm({ name: v })} />
+            <TextInput label="HSN" labelTooltip={FIELD_HELP['HSN']} value={editing.form.hsn} onChange={(v) => setForm({ hsn: v })} />
+            <NumberInput label="GST" labelTooltip={FIELD_HELP['GST']} units="%" min={0} max={28} value={editing.form.gstPct} onChange={(v) => setForm({ gstPct: v })} />
+            <TextInput label="Bag sizes (kg)" labelTooltip={FIELD_HELP['Bag sizes (kg)']} description="Comma separated, e.g. 25, 50" value={editing.bags} onChange={(v) => set({ bags: v })} />
+            <TextArea label="Quality parameters" labelTooltip={FIELD_HELP['Quality parameters']} description="One per line: name | min | max" rows={4} value={editing.params} onChange={(v) => set({ params: v })} />
+            <CheckboxInput label="Active" value={editing.form.active} onChange={(v) => setForm({ active: v })} />
+          </>
+        )}
+      </EditDialog>
+      <EditDialog title="New grade" isOpen={grade !== null} onClose={() => setGrade(null)} onSave={saveNewGrade} alert={gradeAction.alert}>
+        {grade && (
+          <>
+            <Selector label="Item" value={grade.itemId || undefined} onChange={(v) => setGrade({ ...grade, itemId: v ?? '' })} options={db.items.map((i) => ({ value: i.id, label: i.name }))} />
+            <TextInput label="Code" labelTooltip={FIELD_HELP['Code']} isRequired value={grade.code} onChange={(v) => setGrade({ ...grade, code: v })} />
+            <TextInput label="Name" isRequired value={grade.name} onChange={(v) => setGrade({ ...grade, name: v })} />
+          </>
+        )}
+      </EditDialog>
+    </Page>
+  );
+}
+
+export function SettingsPage() {
+  const db = useDb();
+  const canEdit = useCan('settings.edit');
+  const { run, alert } = useAction();
+  const [s, setS] = useState(db.settings);
+  const c = db.company;
+  return (
+    <Page title="Company & Settings" width={640} actions={canEdit && <Button label="Save settings" tooltip={ACTION_HELP['Save settings']} variant="primary" onClick={() => run((d, role) => saveSettings(d, role, s))} />}>
+      {alert}
+      <Facts items={[['Company', c.name], ['GSTIN', c.gstin], ['Branch', `${c.branchCode} (${c.state})`], ['Warehouse', c.warehouse], ['Base unit / currency', 'kg / INR']]} />
+      <Block title="Approval thresholds and tolerances">
+        {!canEdit && <Text color="secondary">Only the Owner can change these.</Text>}
+        <FormLayout>
+          <NumberInput label="PO approval needed above" labelTooltip={FIELD_HELP['PO approval needed above']} units="₹" min={0} isDisabled={!canEdit} value={s.poApprovalLimit} onChange={(v) => setS({ ...s, poApprovalLimit: v })} />
+          <NumberInput label="SO line discount needing approval above" labelTooltip={FIELD_HELP['SO line discount needing approval above']} units="%" min={0} isDisabled={!canEdit} value={s.soDiscountLimitPct} onChange={(v) => setS({ ...s, soDiscountLimitPct: v })} />
+          <NumberInput label="Over-receipt tolerance" labelTooltip={FIELD_HELP['Over-receipt tolerance']} units="%" min={0} isDisabled={!canEdit} value={s.overReceiptTolerancePct} onChange={(v) => setS({ ...s, overReceiptTolerancePct: v })} />
+        </FormLayout>
+      </Block>
+    </Page>
+  );
+}

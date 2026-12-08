@@ -1,0 +1,5 @@
+node_modules/
+dist/
+.claude/settings.local.json
+# Source business document; kept local, not published with the code
+*.docx
