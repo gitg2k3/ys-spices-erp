@@ -1,81 +1,20 @@
 import { useNavigate, useParams } from 'react-router-dom';
 import { Button } from '@astryxdesign/core/Button';
-import { Card } from '@astryxdesign/core/Card';
-import { Grid } from '@astryxdesign/core/Grid';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Link } from '@astryxdesign/core/Link';
 import { List } from '@astryxdesign/core/List';
 import { Item } from '@astryxdesign/core/Item';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Text } from '@astryxdesign/core/Text';
-import { VStack } from '@astryxdesign/core/VStack';
 import { Collapsible } from '@astryxdesign/core/Collapsible';
 import { CodeBlock } from '@astryxdesign/core/CodeBlock';
 import { useDb } from '../domain/store';
 import { decideHold } from '../domain/services/inventory';
-import { AGE_BUCKETS, ageing, availabilityByGrade, dashboard, marginLines, openPoLines, openSoLines, stockOnHand, traceLot } from '../domain/services/reports';
-import { invoiceOutstanding, invoiceStatus } from '../domain/services/finance';
-import { ROLE_LABELS } from '../domain/permissions';
-import { Block, DataTable, Facts, Page, StatusLabel, inr, kg, useAction, useCan, usePartyName, useReasonDialog } from './shared';
-import { ACTION_HELP, STAT_HELP } from './help';
-import { InfoTip } from '@astryxdesign/core/InfoTip';
-
-function Stat({ label, value, href, note }: { label: string; value: string; href: string; note?: string }) {
-  return (
-    <Card>
-      <VStack gap={1}>
-        <HStack gap={1} vAlign="center">
-          <Text color="secondary">{label}</Text>
-          {STAT_HELP[label] && <InfoTip content={STAT_HELP[label]} label={`About ${label}`} size="xsm" />}
-        </HStack>
-        <Link href={href} color="primary" weight="semibold" size="2xl">{value}</Link>
-        {note && <Text color="secondary">{note}</Text>}
-      </VStack>
-    </Card>
-  );
-}
-
-export function Dashboard() {
-  const db = useDb();
-  const k = dashboard(db);
-  const party = usePartyName();
-  const overdue = db.invoices.filter((i) => invoiceStatus(db, i) === 'Overdue');
-  return (
-    <Page title="Dashboard" subtitle={`${db.company.name} · ${db.company.warehouse}`}>
-      <Block title="Needs action">
-        <Grid columns={{ minWidth: 200 }} gap={3}>
-          <Stat label="POs awaiting approval" value={String(k.posAwaitingApproval)} href="#/purchase" />
-          <Stat label="GRNs pending QC / to post" value={`${k.grnsPendingQc} / ${k.grnsToPost}`} href="#/grn" />
-          <Stat label="SOs awaiting approval" value={String(k.sosAwaitingApproval)} href="#/sales" />
-          <Stat label="Draft dispatches" value={String(k.draftDispatches)} href="#/dispatch" />
-        </Grid>
-      </Block>
-      <Block title="Stock and orders">
-        <Grid columns={{ minWidth: 200 }} gap={3}>
-          <Stat label="Saleable stock" value={kg(k.stockKg)} href="#/inventory" note={`${kg(k.holdKg)} on QC hold`} />
-          <Stat label="Stock value (landed)" value={inr(k.stockValue)} href="#/inventory" />
-          <Stat label="Open POs" value={String(k.openPos)} href="#/reports/open-pos" />
-          <Stat label="Open SOs" value={String(k.openSos)} href="#/reports/open-sos" />
-        </Grid>
-      </Block>
-      <Block title="Money">
-        <Grid columns={{ minWidth: 200 }} gap={3}>
-          <Stat label="Receivable" value={inr(k.receivable)} href="#/reports/ageing" note={`${inr(k.overdueReceivable)} overdue`} />
-          <Stat label="Payable" value={inr(k.payable)} href="#/reports/ageing" />
-          <Stat label="Invoiced revenue" value={inr(k.revenue)} href="#/reports/margin" />
-          <Stat label="Gross margin" value={inr(k.grossMargin)} href="#/reports/margin" />
-        </Grid>
-      </Block>
-      <Block title="Overdue invoices">
-        <DataTable
-          columns={['Invoice', 'Party', 'Due', 'Outstanding']}
-          empty="Nothing overdue"
-          rows={overdue.map((i) => ({ key: i.id, cells: [<Link href={`#/invoices/${i.id}`}>{i.number}</Link>, party(i.partyId), i.dueDate, inr(invoiceOutstanding(db, i))] }))}
-        />
-      </Block>
-    </Page>
-  );
-}
+import { AGE_BUCKETS, ageing, availabilityByGrade, marginLines, openPoLines, openSoLines, stockOnHand, traceLot } from '../domain/services/reports';
+import { roleLabel } from '../domain/permissions';
+import { findCode } from '../domain/codes';
+import { Block, DataTable, Facts, OnCard, Page, StatusLabel, inr, kg, useAction, useCan, useReasonDialog } from './shared';
+import { ACTION_HELP } from './help';
 
 export function InventoryPage() {
   const db = useDb();
@@ -131,7 +70,7 @@ export function LedgerPage() {
         columns={['When', 'Lot', 'Bucket', 'Movement', 'Source', 'In', 'Out']}
         rows={[...db.ledger].reverse().map((e) => {
           const lot = db.lots.find((l) => l.id === e.lotId)!;
-          return { key: e.id, cells: [when(e.at), <Link href={`#/reports/trace/${lot.id}`}>{lot.code}</Link>, e.bucket, e.movement, e.sourceNo, e.inKg ? kg(e.inKg) : '', e.outKg ? kg(e.outKg) : ''] };
+          return { key: e.id, cells: [when(e.at), <Link href={`#/reports/trace/${lot.id}`}>{lot.code}</Link>, e.bucket, findCode(db, 'movements', e.movement)?.name ?? e.movement, e.sourceNo, e.inKg ? kg(e.inKg) : '', e.outKg ? kg(e.outKg) : ''] };
         })}
       />
     </Page>
@@ -151,9 +90,11 @@ const REPORTS: [string, string, string][] = [
 export function ReportsIndex() {
   return (
     <Page title="Reports" width={640}>
-      <List hasDividers>
-        {REPORTS.map(([href, label, description]) => <Item key={href} label={label} description={description} href={href} />)}
-      </List>
+      <OnCard padding="p-2">
+        <List hasDividers>
+          {REPORTS.map(([href, label, description]) => <Item key={href} label={label} description={description} href={href} />)}
+        </List>
+      </OnCard>
     </Page>
   );
 }
@@ -239,7 +180,7 @@ export function TraceReport() {
           <Block title="Movements">
             <DataTable
               columns={['When', 'Bucket', 'Movement', 'Source', 'In', 'Out']}
-              rows={t.ledger.map((e) => ({ key: e.id, cells: [when(e.at), e.bucket, e.movement, e.sourceNo, e.inKg ? kg(e.inKg) : '', e.outKg ? kg(e.outKg) : ''] }))}
+              rows={t.ledger.map((e) => ({ key: e.id, cells: [when(e.at), e.bucket, findCode(db, 'movements', e.movement)?.name ?? e.movement, e.sourceNo, e.inKg ? kg(e.inKg) : '', e.outKg ? kg(e.outKg) : ''] }))}
             />
           </Block>
         </>
@@ -273,7 +214,7 @@ export function AuditPage() {
         rows={[...db.audit].reverse().map((a) => ({
           key: a.id,
           cells: [
-            when(a.at), ROLE_LABELS[a.role], a.entity, a.action, a.reason ?? '',
+            when(a.at), roleLabel(db, a.role), a.entity, a.action, a.reason ?? '',
             a.before !== undefined || a.after !== undefined ? (
               <Collapsible trigger="Before / after">
                 <CodeBlock code={JSON.stringify({ before: a.before, after: a.after }, null, 2)} language="json" />

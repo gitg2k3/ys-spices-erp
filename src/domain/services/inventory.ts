@@ -17,7 +17,7 @@ export const lotAtp = (db: Db, lotId: string) => r3(lotBalance(db, lotId).availa
 
 /** QC decision on held stock: release it to saleable, or reject it out of stock. */
 export function decideHold(db: Db, role: Role, lotId: string, kg: number, decision: 'release' | 'reject', reason: string) {
-  assertCan(role, 'qc.record');
+  assertCan(db, role, 'qc.record');
   const lot = find(db.lots, lotId, 'Lot');
   check(kg > 0, 'Quantity must be more than 0');
   check(reason.trim(), 'A reason is required');

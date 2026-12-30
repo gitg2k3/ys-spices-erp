@@ -28,4 +28,14 @@ export const ysSpicesTheme = defineTheme({
       fallbacks: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif',
     },
   },
+  components: {
+    // The sidebar still scrolls on short windows; its scrollbar is hidden (scrollbar-color is inherited by the inner scroller).
+    'side-nav': { base: { scrollbarColor: 'transparent transparent' } },
+    // Strong dividers are the brand-red rules of printed documents (the PO); everyday separators stay subtle.
+    divider: { 'variant:strong': { '--color-border-emphasized': 'var(--color-accent)' } },
+    // Brand red is reserved for alerts (overdue, rejected, work waiting); in-progress statuses use info blue instead.
+    'status-dot': { 'variant:accent': { backgroundColor: 'var(--color-icon-info)' } },
+    // Tabs are the field screen's bottom dock: icon above a small label, so six fit on a phone.
+    tab: { base: { flexDirection: 'column', gap: 'var(--spacing-0-5)', height: 'auto', paddingBlock: 'var(--spacing-1)', paddingInline: 'var(--spacing-0-5)', fontSize: 'var(--font-size-xs)' } },
+  },
 });

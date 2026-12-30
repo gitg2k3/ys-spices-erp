@@ -2,53 +2,38 @@ import { useState } from 'react';
 import { HashRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { AppShell } from '@astryxdesign/core/AppShell';
 import { Button } from '@astryxdesign/core/Button';
-import { Divider } from '@astryxdesign/core/Divider';
 import { Icon } from '@astryxdesign/core/Icon';
-import { SideNav, SideNavItem, SideNavSection } from '@astryxdesign/core/SideNav';
 import { useImperativeAlertDialog } from '@astryxdesign/core/AlertDialog';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
-import { VStack } from '@astryxdesign/core/VStack';
-import {
-  Building2, ChartColumn, ClipboardList, FileText, History, LayoutDashboard, Package, PackageCheck,
-  Moon, Settings, ShoppingCart, Sun, Truck, Users, Wallet, Warehouse,
-} from 'lucide-react';
+import { Moon, Sun } from 'lucide-react';
+import { AppSidebar } from './sidebar';
 import type { Role } from '../domain/types';
-import { resetDemo } from '../domain/store';
-import { RoleCtx } from './shared';
+import { resetDemo, useDb } from '../domain/store';
+import { tasksFor } from '../domain/services/tasks';
+import { RequireView, RoleCtx } from './shared';
 import { NotificationsMenu, NotificationsPage } from './notifications';
 import { TopNav } from '@astryxdesign/core/TopNav';
+import { Layout } from '@astryxdesign/core/Layout';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Theme } from '@astryxdesign/core/theme';
 import { themes, defaultThemeSlug } from '../astryx-themes';
 import { ProfileMenu } from './profile';
-import { Link } from '@astryxdesign/core/Link';
-import logo from '../assets/ys-spices-logo.webp';
-import logoWhite from '../assets/ys-spices-logo-white.webp';
+import { InvoicePrint } from './invoicePrint';
+import { PoPrint } from './poPrint';
 import { ItemsPage, PartiesPage, SettingsPage } from './masters';
+import { CodeListPage, MastersHub, RolesPage } from './codes';
+import { AttendancePage, EmployeesPage } from './hr';
+import { FieldScreen, VisitsPage } from './field';
 import { GrnDetail, GrnList, GrnNew, PoDetail, PoForm, PoList, PurchaseInvoiceNew } from './purchase';
 import { DispatchDetail, DispatchList, DispatchNew, SoDetail, SoForm, SoList } from './sales';
 import { InvoiceDetail, InvoiceList, PaymentDetail, PaymentList, PaymentNew } from './finance';
-import { AgeingReport, AuditPage, Dashboard, InventoryPage, LedgerPage, MarginReport, OpenPosReport, OpenSosReport, ReportsIndex, TraceReport } from './reports';
-import { ACTION_HELP, NAV_HELP } from './help';
-import { Tooltip } from '@astryxdesign/core/Tooltip';
-
-type NavEntry = [path: string, label: string, icon: typeof Package];
-
-const NAV: [section: string, entries: NavEntry[]][] = [
-  ['Overview', [['/', 'Dashboard', LayoutDashboard]]],
-  ['Buying', [['/purchase', 'Purchase Orders', ShoppingCart], ['/grn', 'Goods Receipts', PackageCheck]]],
-  ['Stock', [['/inventory', 'Inventory', Warehouse]]],
-  ['Selling', [['/sales', 'Sales Orders', ClipboardList], ['/dispatch', 'Dispatches', Truck]]],
-  ['Money', [['/invoices', 'Invoices', FileText], ['/payments', 'Receipts & Payments', Wallet]]],
-  ['Insight', [['/reports', 'Reports', ChartColumn], ['/audit', 'Audit Log', History]]],
-  ['Masters', [['/suppliers', 'Suppliers', Building2], ['/customers', 'Customers', Users], ['/items', 'Items & Grades', Package], ['/settings', 'Settings', Settings]]],
-];
-
-/** A nav entry is current when the path is it or below it (Dashboard only matches exactly). */
-const isCurrent = (path: string, current: string) => (path === '/' ? current === '/' : current === path || current.startsWith(path + '/'));
+import { Dashboard } from './dashboard';
+import { AgeingReport, AuditPage, InventoryPage, LedgerPage, MarginReport, OpenPosReport, OpenSosReport, ReportsIndex, TraceReport } from './reports';
 
 function Shell({ role, setRole, isDark, setDark }: { role: Role; setRole: (r: Role) => void; isDark: boolean; setDark: (d: boolean) => void }) {
-  const { pathname } = useLocation();
+  const db = useDb();
+  const tasks = tasksFor(db, role);
+  const waiting = (path: string) => tasks.filter((t) => t.module === path).length;
   const confirm = useImperativeAlertDialog();
   const askReset = () =>
     confirm.show({
@@ -61,14 +46,16 @@ function Shell({ role, setRole, isDark, setDark }: { role: Role; setRole: (r: Ro
       },
     });
   return (
-    <AppShell
-      topNav={
+    // The sidebar sits beside the content rather than in AppShell's sideNav slot, which hides it on phones;
+    // on phones it shrinks to its icon rail instead of a drawer.
+    <AppShell mobileNav={false}>
+      <div className="flex h-full min-h-0">
+      <AppSidebar waiting={waiting} isDark={isDark} warehouse={db.company.warehouse} onReset={askReset} />
+      <div className="flex h-full min-w-0 flex-1 flex-col">
+      {/* Top bar sits over the content only, so the sidebar runs to the top of the window. */}
+      <Layout
+        header={
         <TopNav
-          heading={
-            <Link href="#/" tooltip="Dashboard">
-              <img src={isDark ? logoWhite : logo} alt="YS Spices" width={104} height={40} />
-            </Link>
-          }
           endContent={
             <HStack gap={3} vAlign="center">
               <NotificationsMenu />
@@ -85,28 +72,8 @@ function Shell({ role, setRole, isDark, setDark }: { role: Role; setRole: (r: Ro
             </HStack>
           }
         />
-      }
-      sideNav={
-        <SideNav
-          collapsible
-          resizable={{ defaultWidth: 260, minWidth: 220, maxWidth: 360 }}
-          footer={
-            <VStack gap={2}>
-              <Divider />
-              <Button label="Reset demo data" tooltip={ACTION_HELP['Reset demo data']} variant="ghost" size="sm" onClick={askReset} />
-            </VStack>
-          }>
-          {NAV.map(([section, entries]) => (
-            <SideNavSection key={section} title={section}>
-              {entries.map(([path, label, icon]) => (
-                <Tooltip key={path} content={NAV_HELP[path]} placement="end" hasHoverIndication={false}>
-                  <SideNavItem label={label} icon={icon} href={`#${path}`} isSelected={isCurrent(path, pathname)} />
-                </Tooltip>
-              ))}
-            </SideNavSection>
-          ))}
-        </SideNav>
-      }>
+        }
+        content={
       <Routes>
         <Route path="/" element={<Dashboard />} />
         <Route path="/purchase" element={<PoList />} />
@@ -138,20 +105,39 @@ function Shell({ role, setRole, isDark, setDark }: { role: Role; setRole: (r: Ro
         <Route path="/reports/trace" element={<TraceReport />} />
         <Route path="/reports/trace/:lotId" element={<TraceReport />} />
         <Route path="/reports/margin" element={<MarginReport />} />
-        <Route path="/suppliers" element={<PartiesPage key="supplier" kind="supplier" />} />
-        <Route path="/customers" element={<PartiesPage key="customer" kind="customer" />} />
-        <Route path="/items" element={<ItemsPage />} />
-        <Route path="/settings" element={<SettingsPage />} />
+        <Route path="/suppliers" element={<RequireView action={['master.edit', 'party.approve']}><PartiesPage key="supplier" kind="supplier" /></RequireView>} />
+        <Route path="/customers" element={<RequireView action={['master.edit', 'party.approve']}><PartiesPage key="customer" kind="customer" /></RequireView>} />
+        <Route path="/items" element={<RequireView action="master.edit"><ItemsPage /></RequireView>} />
+        <Route path="/settings" element={<RequireView action="settings.edit"><SettingsPage /></RequireView>} />
+        <Route path="/attendance" element={<AttendancePage />} />
+        <Route path="/visits" element={<RequireView action="hr.manage"><VisitsPage /></RequireView>} />
+        <Route path="/employees" element={<RequireView action="hr.manage"><EmployeesPage /></RequireView>} />
+        <Route path="/masters" element={<RequireView action="master.edit"><MastersHub /></RequireView>} />
+        <Route path="/masters/roles" element={<RequireView action="settings.edit"><RolesPage /></RequireView>} />
+        <Route path="/masters/:list" element={<RequireView action="master.edit"><CodeListPage /></RequireView>} />
         <Route path="/audit" element={<AuditPage />} />
         <Route path="/notifications" element={<NotificationsPage />} />
         <Route path="*" element={<EmptyState title="Page not found" description="Pick a page from the menu." />} />
       </Routes>
+        }
+      />
+      </div>
+      </div>
       {confirm.element}
     </AppShell>
   );
 }
 
 export function App() {
+  return (
+    <HashRouter>
+      <Root />
+    </HashRouter>
+  );
+}
+
+function Root() {
+  const isPrint = useLocation().pathname.endsWith('/print');
   const [role, setRole] = useState<Role>(() => (localStorage.getItem('ys-role') as Role) || 'owner');
   const changeRole = (r: Role) => {
     localStorage.setItem('ys-role', r);
@@ -164,11 +150,15 @@ export function App() {
     setIsDark(d);
   };
   return (
-    <Theme theme={themes[defaultThemeSlug]} mode={isDark ? 'dark' : 'light'}>
+    // Printable documents (PO, sales invoice) print on its own page, always light, without the app's navigation.
+    <Theme theme={themes[defaultThemeSlug]} mode={isDark && !isPrint ? 'dark' : 'light'}>
       <RoleCtx.Provider value={{ role, setRole: changeRole }}>
-        <HashRouter>
-          <Shell role={role} setRole={changeRole} isDark={isDark} setDark={setDark} />
-        </HashRouter>
+        <Routes>
+          <Route path="/purchase/:id/print" element={<PoPrint />} />
+          <Route path="/invoices/:id/print" element={<InvoicePrint />} />
+          <Route path="/field" element={<FieldScreen />} />
+          <Route path="/*" element={<Shell role={role} setRole={changeRole} isDark={isDark} setDark={setDark} />} />
+        </Routes>
       </RoleCtx.Provider>
     </Theme>
   );

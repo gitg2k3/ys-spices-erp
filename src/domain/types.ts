@@ -19,6 +19,13 @@ export interface Company {
   state: string;
   gstin: string;
   warehouse: string;
+  // Contact details printed on documents; optional so data saved before they existed still loads.
+  address?: string;
+  city?: string;
+  pincode?: string;
+  phone?: string;
+  email?: string;
+  warehouseAddress?: string;
 }
 
 export interface Settings {
@@ -34,9 +41,17 @@ export interface Party {
   gstin: string;
   state: string;
   city: string;
-  creditLimit: number; // customers only
-  termsDays: number;
+  creditLimit: number; // customers: most they may owe us; suppliers: most we may owe them (0 = not set)
+  termsDays: number; // follows paymentTerm when one is picked
+  paymentTerm?: string; // code from the Payment terms master
   active: boolean;
+  approval: 'Pending approval' | 'Approved' | 'Rejected'; // new and edited parties need approval before use
+  rejectReason?: string;
+  address?: string;
+  pincode?: string;
+  phone?: string;
+  email?: string;
+  contactName?: string;
 }
 
 export interface QualityParam {
@@ -50,7 +65,8 @@ export interface Item {
   sku: string;
   name: string;
   hsn: string;
-  gstPct: number; // placeholder, CA to validate
+  gstPct: number; // copied from gstCode on save, so tax maths and posted invoices don't depend on the master
+  gstCode?: string; // code from the GST codes master
   bagSizesKg: number[];
   qualityParams: QualityParam[];
   active: boolean;
@@ -77,6 +93,41 @@ export interface DocLine {
 
 export type PoStatus = 'Draft' | 'Submitted' | 'Approved' | 'Sent' | 'Rejected' | 'Cancelled' | 'Closed';
 
+/** The purchase-order template's shipping row and extra charges. */
+export const CURRENCIES = ['INR', 'USD', 'EUR', 'AED', 'GBP'] as const;
+export const PACKAGE_TYPES = ['Bag', 'Crate', 'Carton', 'Drum'] as const;
+
+export interface PoPacking {
+  type: (typeof PACKAGE_TYPES)[number];
+  lengthCm: number;
+  widthCm: number;
+  heightCm: number;
+  kgPerPackage: number;
+}
+
+/** Trade and shipment terms of an order (PO or SO), shown in its header beside the party and dates. */
+export interface TradeTerms {
+  shipVia: string; // transport method
+  fob: string; // named place of the transport term (legacy key from the F.O.B. field)
+  terms: string; // payment terms
+  incoterm: string; // a code from the Terms master
+  currency: (typeof CURRENCIES)[number]; // label only: amounts stay in ₹
+  shipmentDate: string;
+  shipFrom: string;
+  shipTo: string;
+  shippingMarks: string;
+  insuranceBy: 'Buyer' | 'Seller';
+  packing: PoPacking;
+}
+
+/** A PO's terms plus who asked for it, who receives it, and its extra charges. */
+export interface PoShipping extends TradeTerms {
+  requisitioner: string;
+  shipToAttn: string;
+  charges: number; // S&H ₹
+  otherCharges: number; // ₹
+}
+
 export interface PurchaseOrder {
   id: string;
   number: string;
@@ -87,6 +138,7 @@ export interface PurchaseOrder {
   approvalReasons: string[];
   remarks: string;
   lines: DocLine[];
+  shipping?: PoShipping;
 }
 
 export interface QcResult {
@@ -171,6 +223,7 @@ export interface SalesOrder {
   approvalReasons: string[];
   remarks: string;
   lines: DocLine[];
+  terms?: TradeTerms;
 }
 
 export interface DispatchLine {
@@ -237,7 +290,7 @@ export interface Payment {
   partyId: string;
   date: string;
   amount: number;
-  method: 'Bank' | 'UPI' | 'Cheque' | 'Cash';
+  method: string; // a name from the Transaction methods master
   reference: string;
   allocations: Allocation[];
 }
@@ -265,9 +318,79 @@ export interface Notification {
   readBy: Role[];
 }
 
+/** One row of a code-list master (see codes.ts for each list's own fields). */
+export interface CodeEntry {
+  id: string;
+  code: string;
+  name: string;
+  description: string;
+  active: boolean;
+  [field: string]: string | number | boolean;
+}
+
+export type CodeListKey =
+  | 'attributes' | 'statuses' | 'movements' | 'operations' | 'machines'
+  | 'terms' | 'paymentTerms' | 'methods' | 'gst' | 'addresses' | 'designations' | 'departments';
+
+export interface RoleInfo {
+  label: string;
+  description: string;
+}
+
+/** A member of staff; field employees log their day in and out with a location. */
+export interface Employee {
+  id: string;
+  code: string;
+  name: string;
+  phone: string;
+  designation: string; // name copied from designationCode on save
+  designationCode?: string; // code from the Designations master
+  departmentCode?: string; // code from the Departments master; defaults from the designation
+  isField: boolean;
+  active: boolean;
+  joinedOn?: string;
+  baseCity?: string; // where they work from, e.g. Guntur
+  reportsTo?: string; // id of the employee they report to
+  emergencyName?: string;
+  emergencyPhone?: string;
+}
+
+/** Where the phone was: a GPS fix, or why there is none (refused, no signal, timed out). */
+export type GeoFix = { lat: number; lng: number; accuracyM: number } | { error: string };
+
+export interface Attendance {
+  id: string;
+  employeeId: string;
+  date: string; // YYYY-MM-DD of the log-in
+  loginAt: string; // ISO time
+  loginLoc: GeoFix;
+  logoutAt?: string;
+  logoutLoc?: GeoFix;
+  note?: string;
+}
+
+/** Work a manager assigns to a field employee for a day: a place to go and what to do there. */
+export interface Visit {
+  id: string;
+  employeeId: string;
+  date: string;
+  place: string;
+  partyId?: string;
+  purpose: string;
+  status: 'Planned' | 'Done' | 'Cancelled';
+  doneAt?: string;
+  doneLoc?: GeoFix;
+  outcome?: string;
+  photo?: string; // proof of work: a small JPEG as a data: URL
+  cancelReason?: string;
+}
+
 export interface Db {
   company: Company;
   settings: Settings;
+  codes: Record<CodeListKey, CodeEntry[]>;
+  permissions: Record<Role, string[]>; // granted actions per role; the Owner is always allowed everything
+  roles: Record<Role, RoleInfo>;
   parties: Party[];
   items: Item[];
   grades: Grade[];
@@ -282,5 +405,8 @@ export interface Db {
   payments: Payment[];
   audit: AuditEntry[];
   notifications: Notification[];
+  employees: Employee[];
+  attendance: Attendance[];
+  visits: Visit[];
   seq: Record<string, number>;
 }

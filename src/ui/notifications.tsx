@@ -13,9 +13,9 @@ import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { VStack } from '@astryxdesign/core/VStack';
 import { Bell } from 'lucide-react';
 import { useDb } from '../domain/store';
-import { ROLE_LABELS } from '../domain/permissions';
+import { roleLabel } from '../domain/permissions';
 import { inbox, isUnread, markRead } from '../domain/services/notifications';
-import { Page, roleNames, useAction, useRole } from './shared';
+import { OnCard, Page, roleNames, useAction, useRole } from './shared';
 import { NAV_HELP } from './help';
 
 /** The current role's hand-offs; clicking one marks it read and opens its document. */
@@ -36,8 +36,8 @@ function NotificationList({ limit, onOpen }: { limit?: number; onOpen?: () => vo
             label={n.message}
             labelLines={3}
             descriptionLines={2}
-            description={`From ${ROLE_LABELS[n.fromRole]} to ${roleNames(n.toRoles)} · ${n.at.slice(0, 16).replace('T', ' ')}`}
-            startContent={<StatusDot variant={isUnread(n, role) ? 'accent' : 'neutral'} label={isUnread(n, role) ? 'Unread' : 'Read'} />}
+            description={`From ${roleLabel(db, n.fromRole)} to ${roleNames(db, n.toRoles)} · ${n.at.slice(0, 16).replace('T', ' ')}`}
+            startContent={<StatusDot variant={isUnread(n, role) ? 'error' : 'neutral'} label={isUnread(n, role) ? 'Unread' : 'Read'} />}
             onClick={() => {
               run((d, r) => markRead(d, r, [n.id]));
               onOpen?.();
@@ -95,13 +95,16 @@ export function NotificationsMenu() {
 /** Full inbox page, reached from "View all" in the dropdown. */
 export function NotificationsPage() {
   const role = useRole();
+  const db = useDb();
   const { count, markAll } = useMarkAllRead();
   return (
     <Page
       title="Notifications"
-      subtitle={role === 'owner' ? 'Every hand-off in the business' : `Hand-offs waiting for ${ROLE_LABELS[role]}`}
+      subtitle={role === 'owner' ? 'Every hand-off in the business' : `Hand-offs waiting for ${roleLabel(db, role)}`}
       actions={count > 0 && <Button label="Mark all read" tooltip="Clear the unread count for this role." onClick={markAll} />}>
-      <NotificationList />
+      <OnCard padding="p-2">
+        <NotificationList />
+      </OnCard>
     </Page>
   );
 }

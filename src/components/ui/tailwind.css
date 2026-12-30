@@ -1,0 +1,43 @@
+/*
+ * Tailwind for the ERP. Preflight (Tailwind's reset) is left out:
+ * Astryx's reset.css already does that job, and preflight would override Astryx spacing.
+ */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* `ys-*` colours are the YS Spices theme tokens, so Tailwind classes follow the brand and light/dark mode. */
+@theme inline {
+  --color-ys-body: var(--color-background-body);
+  --color-ys-surface: var(--color-background-surface);
+  --color-ys-muted: var(--color-background-muted);
+  --color-ys-border: var(--color-border);
+  --color-ys-text: var(--color-text-primary);
+  --color-ys-text-2: var(--color-text-secondary);
+  --color-ys-accent: var(--color-accent);
+  --color-ys-on-accent: var(--color-on-accent);
+  --color-ys-accent-text: var(--color-text-accent);
+  --color-ys-accent-muted: var(--color-accent-muted);
+  --color-ys-hover: var(--color-overlay-hover);
+  --color-ys-success: var(--color-text-success);
+  --color-ys-error: var(--color-text-error);
+  --color-ys-tile-blue: var(--color-background-blue);
+  --color-ys-icon-blue: var(--color-icon-blue);
+  --color-ys-tile-green: var(--color-background-green);
+  --color-ys-icon-green: var(--color-icon-green);
+  --color-ys-tile-purple: var(--color-background-purple);
+  --color-ys-icon-purple: var(--color-icon-purple);
+  --color-ys-tile-orange: var(--color-background-orange);
+  --color-ys-icon-orange: var(--color-icon-orange);
+  --color-ys-tile-red: var(--color-background-red);
+  --color-ys-icon-red: var(--color-icon-red);
+  --color-ys-bar-info: var(--color-info);
+  --color-ys-bar-success: var(--color-success);
+  --color-ys-bar-warning: var(--color-warning);
+  --color-ys-bar-error: var(--color-error);
+  --radius-ys: var(--radius-container);
+  --radius-ys-el: var(--radius-element);
+  --shadow-ys: var(--shadow-low);
+  --shadow-ys-hover: var(--shadow-med);
+}

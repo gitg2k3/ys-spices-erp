@@ -557,6 +557,31 @@ export const ysSpicesTheme = {
       "base": {
         "padding": "var(--spacing-3)"
       }
+    },
+    "side-nav": {
+      "base": {
+        "scrollbarColor": "transparent transparent"
+      }
+    },
+    "divider": {
+      "variant:strong": {
+        "--color-border-emphasized": "var(--color-accent)"
+      }
+    },
+    "status-dot": {
+      "variant:accent": {
+        "backgroundColor": "var(--color-icon-info)"
+      }
+    },
+    "tab": {
+      "base": {
+        "flexDirection": "column",
+        "gap": "var(--spacing-0-5)",
+        "height": "auto",
+        "paddingBlock": "var(--spacing-1)",
+        "paddingInline": "var(--spacing-0-5)",
+        "fontSize": "var(--font-size-xs)"
+      }
     }
   },
   __onDark: {

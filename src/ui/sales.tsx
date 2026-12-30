@@ -14,12 +14,13 @@ import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { VStack } from '@astryxdesign/core/VStack';
 import { useDb } from '../domain/store';
+import type { TradeTerms } from '../domain/types';
 import { docTaxable, today, type LineInput } from '../domain/core';
 import { lotAtp } from '../domain/services/inventory';
-import { approveSo, cancelOrCloseSo, customerExposure, rejectSo, reserveManual, reserveSoFifo, saveSo, soDisplayStatus, soLineStats, submitSo } from '../domain/services/sales';
+import { approveSo, cancelOrCloseSo, customerExposure, defaultSoTerms, rejectSo, reserveManual, reserveSoFifo, saveSo, soDisplayStatus, soLineStats, submitSo } from '../domain/services/sales';
 import { createDispatch, postDispatch, setDispatchStatus } from '../domain/services/dispatch';
 import { createSalesInvoice } from '../domain/services/finance';
-import { Block, DataTable, DateField, Facts, LineEditor, Page, PartySelect, StatusLabel, blankLine, inr, kg, useAction, useCan, useItemGrade, usePartyName, useReasonDialog } from './shared';
+import { Block, DataTable, DateField, Facts, LineEditor, Page, PartySelect, StatusLabel, blankLine, inr, kg, termsFacts, TradeTermsFields, useAction, useCan, useItemGrade, usePartyName, useReasonDialog } from './shared';
 import { ACTION_HELP, FIELD_HELP } from './help';
 
 const entered = (l: { qty: number; unit: string; bagKg?: number }) => `${l.qty} ${l.unit}${l.unit === 'bag' ? ` × ${l.bagKg} kg` : ''}`;
@@ -31,6 +32,8 @@ export function SoList() {
     <Page title="Sales Orders" actions={useCan('so.create') && <Button label="New sales order" tooltip={ACTION_HELP['New sales order']} variant="primary" href="#/sales/new" />}>
       <DataTable
         columns={['SO', 'Customer', 'Order date', 'Requested', 'Value (taxable)', 'Status']}
+        empty="No sales orders yet"
+        emptyHint="Create one with New sales order; it starts as a draft."
         rows={[...db.sos].reverse().map((so) => ({
           key: so.id,
           cells: [<Link href={`#/sales/${so.id}`}>{so.number}</Link>, party(so.customerId), so.orderDate, so.requestedDate, inr(docTaxable(so.lines)), <StatusLabel status={soDisplayStatus(db, so)} />],
@@ -51,21 +54,50 @@ export function SoForm() {
   const [requestedDate, setRequested] = useState(so?.requestedDate ?? today());
   const [remarks, setRemarks] = useState(so?.remarks ?? '');
   const [lines, setLines] = useState<LineInput[]>(so?.lines.map((l) => ({ ...l })) ?? [blankLine()]);
+  const [terms, setTerms] = useState<TradeTerms>(so?.terms ?? defaultSoTerms(db, '', today()));
   const customer = db.parties.find((p) => p.id === customerId);
+  // Picking a customer fills ship-to, named place and payment terms, but never overwrites what was typed.
+  const pickCustomer = (cid: string) => {
+    setCustomer(cid);
+    const d = defaultSoTerms(db, cid, orderDate);
+    setTerms((t) => ({ ...t, shipTo: t.shipTo || d.shipTo, fob: t.fob || d.fob, terms: t.terms || d.terms }));
+  };
   const save = () => {
-    const saved = run((d, role) => saveSo(d, role, { customerId, orderDate, requestedDate, remarks, lines }, id));
+    const saved = run((d, role) => saveSo(d, role, { customerId, orderDate, requestedDate, remarks, lines, terms }, id));
     if (saved) nav(`/sales/${saved.id}`);
   };
   return (
     <Page title={so ? `Edit ${so.number}` : 'New sales order'} actions={<><Button label="Cancel" tooltip={ACTION_HELP['Cancel']} variant="ghost" onClick={() => nav(-1)} /><Button label="Save draft" tooltip={ACTION_HELP['Save draft']} variant="primary" onClick={save} /></>}>
       {alert}
-      <Grid columns={{ minWidth: 220, max: 4 }} gap={4}>
-        <PartySelect kind="customer" value={customerId} onChange={setCustomer} />
-        <DateField label="Order date" value={orderDate} onChange={setOrderDate} />
-        <DateField label="Requested delivery" labelTooltip={FIELD_HELP['Requested delivery']} value={requestedDate} onChange={setRequested} />
-        <TextInput label="Remarks" isOptional value={remarks} onChange={setRemarks} />
-      </Grid>
-      {customer && <Text color="secondary">Credit limit {inr(customer.creditLimit)} · current exposure {inr(customerExposure(db, customer.id, id))}</Text>}
+      <Block title="Customer">
+        <Grid columns={{ minWidth: 220, max: 4 }} gap={4}>
+          <PartySelect kind="customer" value={customerId} onChange={pickCustomer} />
+          <TextInput label="Remarks" isOptional value={remarks} onChange={setRemarks} />
+        </Grid>
+        {customer && (
+          <>
+            <Facts
+              items={[
+                ['GSTIN', customer.gstin || '—'],
+                ['Address', [customer.address, customer.city, customer.state, customer.pincode].filter(Boolean).join(', ')],
+                ['Contact', [customer.contactName, customer.phone, customer.email].filter(Boolean).join(' · ') || '—'],
+                ['Credit terms', `${customer.termsDays} days`],
+              ]}
+            />
+            <Text color="secondary">Credit limit {inr(customer.creditLimit)} · current exposure {inr(customerExposure(db, customer.id, id))}</Text>
+          </>
+        )}
+      </Block>
+      <TradeTermsFields
+        value={terms}
+        onChange={setTerms}
+        dates={
+          <>
+            <DateField label="Order date" value={orderDate} onChange={setOrderDate} />
+            <DateField label="Requested delivery" labelTooltip={FIELD_HELP['Requested delivery']} value={requestedDate} onChange={setRequested} />
+          </>
+        }
+      />
       <Block title="Lines" actions={<Link href="#/inventory">Check availability</Link>}>
         <LineEditor lines={lines} onChange={setLines} />
       </Block>
@@ -154,7 +186,7 @@ export function SoDetail() {
       {alert}
       {reason.element}
       {so.status === 'Submitted' && so.approvalReasons.length > 0 && <Banner status="warning" title="Waiting for approval" description={so.approvalReasons.join('. ')} />}
-      <Facts items={[['Order date', so.orderDate], ['Requested', so.requestedDate], ['Value (taxable)', inr(docTaxable(so.lines))], ['Remarks', so.remarks || '—']]} />
+      <Facts items={[['Order date', so.orderDate], ['Requested', so.requestedDate], ['Value (taxable)', inr(docTaxable(so.lines))], ['Remarks', so.remarks || '—'], ...(so.terms ? termsFacts(so.terms) : [])]} />
       <Block title="Lines">
         <DataTable
           columns={['Item / grade', 'Entered', 'Ordered', 'Reserved', 'Dispatched', 'Still to reserve', 'Rate ₹/kg', 'Disc %']}
@@ -193,6 +225,8 @@ export function DispatchList() {
     <Page title="Dispatches" subtitle="Dispatch from a sales order that has stock reserved.">
       <DataTable
         columns={['Dispatch', 'SO', 'Customer', 'Date', 'kg', 'Vehicle', 'Status']}
+        empty="No dispatches yet"
+        emptyHint="Reserve stock on a confirmed sales order, then create the dispatch from it."
         rows={[...db.dispatches].reverse().map((d) => {
           const so = db.sos.find((s) => s.id === d.soId)!;
           return {

@@ -16,11 +16,12 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { VStack } from '@astryxdesign/core/VStack';
 import { useDb } from '../domain/store';
 import { docTaxable, r3, today, type LineInput } from '../domain/core';
-import { approvePo, cancelOrClosePo, poDisplayStatus, poLineReceivedKg, rejectPo, savePo, sendPo, submitPo } from '../domain/services/procurement';
+import { approvePo, cancelOrClosePo, defaultShipping, poDisplayStatus, poLineReceivedKg, rejectPo, savePo, sendPo, submitPo } from '../domain/services/procurement';
 import { createGrn, postGrn, recordQc } from '../domain/services/receiving';
 import { createPurchaseInvoice } from '../domain/services/finance';
-import type { GoodsReceipt, GrnLine } from '../domain/types';
-import { Block, DataTable, DateField, Facts, LineEditor, Page, PartySelect, StatusLabel, blankLine, inr, kg, useAction, useCan, useItemGrade, usePartyName, useReasonDialog } from './shared';
+import type { GoodsReceipt, GrnLine, PoShipping } from '../domain/types';
+import { roleLabel } from '../domain/permissions';
+import { Block, DataTable, DateField, Facts, LineEditor, Page, PartySelect, StatusLabel, blankLine, inr, kg, termsFacts, TradeTermsFields, useAction, useCan, useItemGrade, usePartyName, useReasonDialog, useRole } from './shared';
 import { ACTION_HELP, FIELD_HELP } from './help';
 
 const entered = (l: { qty: number; unit: string; bagKg?: number }) => `${l.qty} ${l.unit}${l.unit === 'bag' ? ` × ${l.bagKg} kg` : ''}`;
@@ -32,6 +33,8 @@ export function PoList() {
     <Page title="Purchase Orders" actions={useCan('po.create') && <Button label="New purchase order" tooltip={ACTION_HELP['New purchase order']} variant="primary" href="#/purchase/new" />}>
       <DataTable
         columns={['PO', 'Supplier', 'Order date', 'Expected', 'Value (taxable)', 'Status']}
+        empty="No purchase orders yet"
+        emptyHint="Create one with New purchase order; it starts as a draft."
         rows={[...db.pos].reverse().map((po) => ({
           key: po.id,
           cells: [<Link href={`#/purchase/${po.id}`}>{po.number}</Link>, party(po.supplierId), po.orderDate, po.expectedDate, inr(docTaxable(po.lines)), <StatusLabel status={poDisplayStatus(db, po)} />],
@@ -52,21 +55,59 @@ export function PoForm() {
   const [expectedDate, setExpected] = useState(po?.expectedDate ?? today());
   const [remarks, setRemarks] = useState(po?.remarks ?? '');
   const [lines, setLines] = useState<LineInput[]>(po?.lines.map((l) => ({ ...l })) ?? [blankLine()]);
+  const role = useRole();
+  const [shipping, setShipping] = useState<PoShipping>(po?.shipping ?? defaultShipping(db, '', today(), roleLabel(db, role)));
+  const ship = (patch: Partial<PoShipping>) => setShipping((s) => ({ ...s, ...patch }));
+  const supplier = db.parties.find((p) => p.id === supplierId);
+  // Picking a supplier fills ship-from and payment terms, but never overwrites what was typed.
+  const pickSupplier = (sid: string) => {
+    setSupplier(sid);
+    const d = defaultShipping(db, sid, orderDate);
+    ship({ shipFrom: shipping.shipFrom || d.shipFrom, terms: shipping.terms || d.terms });
+  };
   const save = () => {
-    const saved = run((d, role) => savePo(d, role, { supplierId, orderDate, expectedDate, remarks, lines }, id));
+    const saved = run((d, role) => savePo(d, role, { supplierId, orderDate, expectedDate, remarks, lines, shipping }, id));
     if (saved) nav(`/purchase/${saved.id}`);
   };
   return (
     <Page title={po ? `Edit ${po.number}` : 'New purchase order'} actions={<><Button label="Cancel" tooltip={ACTION_HELP['Cancel']} variant="ghost" onClick={() => nav(-1)} /><Button label="Save draft" tooltip={ACTION_HELP['Save draft']} variant="primary" onClick={save} /></>}>
       {alert}
-      <Grid columns={{ minWidth: 220, max: 4 }} gap={4}>
-        <PartySelect kind="supplier" value={supplierId} onChange={setSupplier} />
-        <DateField label="Order date" value={orderDate} onChange={setOrderDate} />
-        <DateField label="Expected delivery" labelTooltip={FIELD_HELP['Expected delivery']} value={expectedDate} onChange={setExpected} />
-        <TextInput label="Remarks / quality terms" labelTooltip={FIELD_HELP['Remarks / quality terms']} isOptional value={remarks} onChange={setRemarks} />
-      </Grid>
+      <Block title="Supplier">
+        <Grid columns={{ minWidth: 220, max: 4 }} gap={4}>
+          <PartySelect kind="supplier" value={supplierId} onChange={pickSupplier} />
+          <TextInput label="Remarks / quality terms" labelTooltip={FIELD_HELP['Remarks / quality terms']} isOptional value={remarks} onChange={setRemarks} />
+        </Grid>
+        {supplier && (
+          <Facts
+            items={[
+              ['GSTIN', supplier.gstin || '—'],
+              ['Address', [supplier.address, supplier.city, supplier.state, supplier.pincode].filter(Boolean).join(', ')],
+              ['Contact', [supplier.contactName, supplier.phone, supplier.email].filter(Boolean).join(' · ') || '—'],
+              ['Credit terms', `${supplier.termsDays} days`],
+            ]}
+          />
+        )}
+      </Block>
+      <TradeTermsFields
+        value={shipping}
+        onChange={setShipping}
+        dates={
+          <>
+            <DateField label="PO date" value={orderDate} onChange={setOrderDate} />
+            <DateField label="Delivery date" labelTooltip={FIELD_HELP['Expected delivery']} value={expectedDate} onChange={setExpected} />
+          </>
+        }
+      />
       <Block title="Lines">
         <LineEditor lines={lines} onChange={setLines} />
+      </Block>
+      <Block title="People & charges">
+        <Grid columns={{ minWidth: 220, max: 4 }} gap={4}>
+          <TextInput label="Requisitioner" labelTooltip={FIELD_HELP['Requisitioner']} value={shipping.requisitioner} onChange={(v) => ship({ requisitioner: v })} />
+          <TextInput label="Ship-to attention" labelTooltip={FIELD_HELP['Ship-to attention']} isOptional value={shipping.shipToAttn} onChange={(v) => ship({ shipToAttn: v })} />
+          <NumberInput label="S&H" labelTooltip={FIELD_HELP['S&H']} units="₹" min={0} step={0.01} value={shipping.charges} onChange={(v) => ship({ charges: v })} />
+          <NumberInput label="Other charges" labelTooltip={FIELD_HELP['Other charges']} units="₹" min={0} step={0.01} value={shipping.otherCharges} onChange={(v) => ship({ otherCharges: v })} />
+        </Grid>
       </Block>
     </Page>
   );
@@ -95,6 +136,7 @@ export function PoDetail() {
       subtitle={party(po.supplierId)}
       actions={
         <>
+          <Button label="Print PO" tooltip={ACTION_HELP['Print PO']} href={`#/purchase/${po.id}/print`} />
           {po.status === 'Draft' && canCreate && <><Button label="Edit" tooltip={ACTION_HELP['Edit']} href={`#/purchase/${po.id}/edit`} /><Button label="Submit" tooltip={ACTION_HELP['Submit']} variant="primary" onClick={() => run((d, r) => submitPo(d, r, po.id))} /></>}
           {po.status === 'Submitted' && canApprove && <><Button label="Reject" tooltip={ACTION_HELP['Reject']} variant="destructive" onClick={() => reason.ask('Reject this PO', (why) => run((d, r) => rejectPo(d, r, po.id, why)))} /><Button label="Approve" tooltip={ACTION_HELP['Approve']} variant="primary" onClick={() => run((d, r) => approvePo(d, r, po.id))} /></>}
           {po.status === 'Approved' && canSend && <Button label="Mark sent to supplier" tooltip={ACTION_HELP['Mark sent to supplier']} variant="primary" onClick={() => run((d, r) => sendPo(d, r, po.id))} />}
@@ -111,7 +153,15 @@ export function PoDetail() {
       {alert}
       {reason.element}
       {po.status === 'Submitted' && po.approvalReasons.length > 0 && <Banner status="warning" title="Waiting for approval" description={po.approvalReasons.join('. ')} />}
-      <Facts items={[['Order date', po.orderDate], ['Expected', po.expectedDate], ['Value (taxable)', inr(docTaxable(po.lines))], ['Remarks', po.remarks || '—']]} />
+      <Facts
+        items={[
+          ['PO date', po.orderDate],
+          ['Delivery date', po.expectedDate],
+          ['Value (taxable)', inr(docTaxable(po.lines))],
+          ['Remarks', po.remarks || '—'],
+          ...(po.shipping ? termsFacts(po.shipping) : []),
+        ]}
+      />
       <Block title="Lines">
         <DataTable
           columns={['Item / grade', 'Entered', 'Ordered', 'Received (net)', 'Balance', 'Rate ₹/kg', 'Disc %']}
@@ -139,6 +189,8 @@ export function GrnList() {
     <Page title="Goods Receipts" subtitle="Receive goods from an approved or sent purchase order.">
       <DataTable
         columns={['GRN', 'PO', 'Supplier', 'Received', 'Net kg', 'Status']}
+        empty="No goods received yet"
+        emptyHint="Open an approved or sent PO and choose Receive goods when the truck arrives."
         rows={[...db.grns].reverse().map((g) => {
           const po = db.pos.find((p) => p.id === g.poId)!;
           return {

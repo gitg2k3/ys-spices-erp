@@ -3,11 +3,19 @@ import {
   DropdownMenu, DropdownMenuGroup, DropdownMenuRadioGroup, DropdownMenuRadioItem,
 } from '@astryxdesign/core/DropdownMenu';
 import type { Role } from '../domain/types';
-import { ROLE_LABELS } from '../domain/permissions';
-import { FIELD_HELP, ROLE_HELP } from './help';
+import { ROLES, roleLabel } from '../domain/permissions';
+import { StatusDot } from '@astryxdesign/core/StatusDot';
+import { useDb } from '../domain/store';
+import { pendingTasks } from '../domain/services/tasks';
+import { FIELD_HELP, waitingLabel } from './help';
 
 /** Avatar menu in the top bar: who you are acting as (there is no login in the prototype). */
 export function ProfileMenu({ role, setRole }: { role: Role; setRole: (r: Role) => void }) {
+  const db = useDb();
+  // Work out every waiting task once, then count per role.
+  const tasks = pendingTasks(db);
+  const waiting = (r: Role) => tasks.filter((t) => t.roles.includes(r)).length;
+  const dot = (r: Role) => waiting(r) > 0 && <StatusDot variant="error" label={waitingLabel(waiting(r), r === role ? 'you' : roleLabel(db, r))} />;
   return (
     <DropdownMenu
       placement="below"
@@ -15,16 +23,16 @@ export function ProfileMenu({ role, setRole }: { role: Role; setRole: (r: Role) 
       menuWidth={320}
       menuMaxHeight={560}
       button={{
-        label: ROLE_LABELS[role],
+        label: roleLabel(db, role),
         variant: 'ghost',
         size: 'sm',
-        icon: <Avatar name={ROLE_LABELS[role]} size="sm" tooltip={false} />,
+        icon: <Avatar name={roleLabel(db, role)} size="sm" tooltip={false} status={dot(role)} />,
         tooltip: FIELD_HELP['Acting as'],
       }}>
       <DropdownMenuGroup title="Acting as">
         <DropdownMenuRadioGroup label="Acting as" value={role} onChange={(v) => setRole(v as Role)}>
-          {(Object.keys(ROLE_LABELS) as Role[]).map((r) => (
-            <DropdownMenuRadioItem key={r} value={r} label={ROLE_LABELS[r]} description={ROLE_HELP[r]} />
+          {ROLES.map((r) => (
+            <DropdownMenuRadioItem key={r} value={r} label={roleLabel(db, r)} description={db.roles?.[r]?.description} endContent={dot(r)} />
           ))}
         </DropdownMenuRadioGroup>
       </DropdownMenuGroup>

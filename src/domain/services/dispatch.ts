@@ -1,5 +1,5 @@
 import type { Db, Dispatch, Role } from '../types';
-import { assertCan } from '../permissions';
+import { assertCan, rolesWith } from '../permissions';
 import { audit, notify, check, find, nextNumber, r3, sum, uid } from '../core';
 import { lotBalance } from './inventory';
 
@@ -13,7 +13,7 @@ export interface DispatchInput {
 }
 
 export function createDispatch(db: Db, role: Role, input: DispatchInput): Dispatch {
-  assertCan(role, 'dispatch.create');
+  assertCan(db, role, 'dispatch.create');
   const so = find(db.sos, input.soId, 'SO');
   check(so.status === 'Confirmed', 'Only a Confirmed SO can be dispatched');
   check(input.vehicle.trim(), 'Vehicle number is required');
@@ -51,7 +51,7 @@ function checkAgainstReservations(db: Db, soId: string, lines: { soLineId: strin
 }
 
 export function postDispatch(db: Db, role: Role, id: string) {
-  assertCan(role, 'dispatch.post');
+  assertCan(db, role, 'dispatch.post');
   const d = find(db.dispatches, id, 'Dispatch');
   check(d.status === 'Draft', 'Only a Draft dispatch can be posted');
   checkAgainstReservations(db, d.soId, d.lines);
@@ -68,11 +68,11 @@ export function postDispatch(db: Db, role: Role, id: string) {
   }
   d.status = 'Dispatched';
   audit(db, role, 'dispatch', id, 'post', 'Draft', 'Dispatched');
-  notify(db, role, ['accounts'], `${d.number} has left the warehouse. Raise the sales invoice`, `/dispatch/${id}`);
+  notify(db, role, rolesWith(db, 'invoice.sales'), `${d.number} has left the warehouse. Raise the sales invoice`, `/dispatch/${id}`);
 }
 
 export function setDispatchStatus(db: Db, role: Role, id: string, to: 'Delivered' | 'Cancelled') {
-  assertCan(role, 'dispatch.post');
+  assertCan(db, role, 'dispatch.post');
   const d = find(db.dispatches, id, 'Dispatch');
   check(to === 'Delivered' ? d.status === 'Dispatched' : d.status === 'Draft', to === 'Delivered' ? 'Only a Dispatched dispatch can be marked delivered' : 'Only a Draft dispatch can be cancelled');
   const before = d.status;

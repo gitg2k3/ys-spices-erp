@@ -14,6 +14,7 @@ import { useDb } from '../domain/store';
 import { today } from '../domain/core';
 import { allocatePayment, invoiceOutstanding, invoicePaid, invoiceStatus, paymentUnallocated, recordPayment } from '../domain/services/finance';
 import type { Payment } from '../domain/types';
+import { activeCodes } from '../domain/codes';
 import { Block, DataTable, DateField, Facts, Page, PartySelect, StatusLabel, inr, kg, useAction, useCan, usePartyName } from './shared';
 import { ACTION_HELP, FIELD_HELP } from './help';
 
@@ -24,6 +25,8 @@ export function InvoiceList() {
     <Page title="Invoices" subtitle="Purchase invoices come from posted GRNs, sales invoices from posted dispatches.">
       <DataTable
         columns={['Invoice', 'Type', 'Party', 'Source', 'Date', 'Due', 'Total', 'Outstanding', 'Status']}
+        empty="No invoices yet"
+        emptyHint="Purchase invoices are entered from posted GRNs; sales invoices are raised from dispatches."
         rows={[...db.invoices].reverse().map((inv) => ({
           key: inv.id,
           cells: [
@@ -48,7 +51,9 @@ export function InvoiceDetail() {
   const payments = db.payments.filter((p) => p.allocations.some((a) => a.invoiceId === inv.id));
   const taxes: [string, string][] = inv.igst ? [['IGST', inr(inv.igst)]] : [['CGST', inr(inv.cgst)], ['SGST', inr(inv.sgst)]];
   return (
-    <Page title={`${inv.kind === 'purchase' ? 'Purchase' : 'Sales'} invoice ${inv.number}`} status={invoiceStatus(db, inv)} subtitle={party(inv.partyId)}>
+    <Page title={`${inv.kind === 'purchase' ? 'Purchase' : 'Sales'} invoice ${inv.number}`} status={invoiceStatus(db, inv)}
+      subtitle={party(inv.partyId)}
+      actions={inv.kind === 'sales' && <Button label="Print invoice" tooltip={ACTION_HELP['Print invoice']} href={`#/invoices/${inv.id}/print`} />}>
       {inv.matchIssues.length > 0 && <Banner status="warning" title="Three-way match differences" description={inv.matchIssues.join('. ')} />}
       <Facts
         items={[
@@ -89,6 +94,8 @@ export function PaymentList() {
       actions={canPay && <><Button label="Record supplier payment" tooltip={ACTION_HELP['Record supplier payment']} href="#/payments/new/out" /><Button label="Record customer receipt" tooltip={ACTION_HELP['Record customer receipt']} variant="primary" href="#/payments/new/in" /></>}>
       <DataTable
         columns={['Number', 'Type', 'Party', 'Date', 'Method', 'Amount', 'Unallocated']}
+        empty="No receipts or payments yet"
+        emptyHint="Record a customer receipt or a supplier payment, then allocate it to invoices."
         rows={[...db.payments].reverse().map((p) => ({
           key: p.id,
           cells: [<Link href={`#/payments/${p.id}`}>{p.number}</Link>, p.direction === 'in' ? 'Receipt' : 'Payment', party(p.partyId), p.date, p.method, inr(p.amount), inr(paymentUnallocated(p))],
@@ -117,16 +124,16 @@ function AllocationTable({ partyId, kind, amounts, onChange }: { partyId: string
   );
 }
 
-const METHODS: Payment['method'][] = ['Bank', 'UPI', 'Cheque', 'Cash'];
-
 export function PaymentNew() {
   const { direction } = useParams() as { direction: 'in' | 'out' };
   const nav = useNavigate();
+  const db = useDb();
+  const methods = activeCodes(db, 'methods');
   const { run, alert } = useAction();
   const [partyId, setParty] = useState('');
   const [date, setDate] = useState(today());
   const [amount, setAmount] = useState(0);
-  const [method, setMethod] = useState<Payment['method']>('Bank');
+  const [method, setMethod] = useState<Payment['method']>(methods[0]?.name ?? '');
   const [reference, setReference] = useState('');
   const [alloc, setAlloc] = useState<Record<string, number>>({});
   const save = () => {
@@ -141,8 +148,8 @@ export function PaymentNew() {
         <PartySelect kind={direction === 'in' ? 'customer' : 'supplier'} value={partyId} onChange={(id) => { setParty(id); setAlloc({}); }} />
         <DateField label="Date" value={date} onChange={setDate} />
         <NumberInput label="Amount" units="₹" min={0} step={0.01} value={amount} onChange={setAmount} />
-        <Selector label="Method" value={method} onChange={(v) => setMethod((v ?? 'Bank') as Payment['method'])} options={METHODS} />
-        <TextInput label="Reference" labelTooltip={FIELD_HELP['Reference']} description="UTR or cheque number" isOptional value={reference} onChange={setReference} />
+        <Selector label="Method" value={method} onChange={(v) => setMethod(v ?? '')} options={methods.map((m) => ({ value: m.name, label: m.name, description: m.description }))} />
+        <TextInput label="Reference" labelTooltip={FIELD_HELP['Reference']} description="UTR or cheque number" isOptional={!methods.find((m) => m.name === method)?.needsReference} isRequired={!!methods.find((m) => m.name === method)?.needsReference} value={reference} onChange={setReference} />
       </Grid>
       {partyId && (
         <Block title="Allocate to invoices">

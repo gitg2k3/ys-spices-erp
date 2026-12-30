@@ -1506,6 +1506,27 @@
     --astryx-section-padding: var(--spacing-3);
   }
 
+  .astryx-side-nav {
+    scrollbar-color: transparent transparent;
+  }
+
+  .astryx-divider[data-variant="strong"] {
+    --color-border-emphasized: var(--color-accent);
+  }
+
+  .astryx-status-dot[data-variant="accent"] {
+    background-color: var(--color-icon-info);
+  }
+
+  .astryx-tab {
+    flex-direction: column;
+    gap: var(--spacing-0-5);
+    height: auto;
+    padding-block: var(--spacing-1);
+    padding-inline: var(--spacing-0-5);
+    font-size: var(--font-size-xs);
+  }
+
   .astryx-text[data-color="primary"] { color: var(--color-text-primary); }
 
   .astryx-heading[data-color="primary"] { color: var(--color-text-primary); }

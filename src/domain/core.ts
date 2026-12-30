@@ -1,4 +1,4 @@
-import type { Db, DocLine, Item, Role, Unit } from './types';
+import type { Db, DocLine, Item, Role, TradeTerms, Unit } from './types';
 
 // shortcut: JS numbers rounded to 2 dp (money) / 3 dp (kg); switch to decimal strings with the real API.
 export const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -6,8 +6,10 @@ export const r3 = (n: number) => Math.round((n + Number.EPSILON) * 1000) / 1000;
 export const sum = (ns: number[]) => ns.reduce((a, b) => a + b, 0);
 
 export const uid = () => crypto.randomUUID();
-export const today = () => new Date().toISOString().slice(0, 10);
 export const now = () => new Date().toISOString();
+/** The business runs in India: a day is the IST day, whatever the device's zone (UTC lags IST until 05:30). */
+export const localDate = (iso: string) => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+export const today = () => localDate(now());
 export function addDays(date: string, days: number) {
   const d = new Date(date + 'T00:00:00Z');
   d.setUTCDate(d.getUTCDate() + days);
@@ -19,6 +21,14 @@ export const daysBetween = (from: string, to: string) =>
 export class BizError extends Error {}
 export function check(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new BizError(msg);
+}
+
+/** Rules shared by PO and SO terms: shipment between order and delivery, no negative packing. */
+export function checkTerms(t: TradeTerms | undefined, orderDate: string, deliveryDate: string) {
+  if (!t) return;
+  check(!t.shipmentDate || (t.shipmentDate >= orderDate && t.shipmentDate <= deliveryDate), 'Shipment date must be between the order date and the delivery date');
+  const p = t.packing;
+  check([p.lengthCm, p.widthCm, p.heightCm, p.kgPerPackage].every((n) => n >= 0), 'Packing dimensions and weight cannot be negative');
 }
 
 export function find<T extends { id: string }>(list: T[], id: string, what: string): T {
@@ -62,8 +72,16 @@ export function audit(
   after?: unknown,
   reason?: string,
 ) {
+  // An edit keeps only the fields that changed, so the log does not hold two full copies of every saved document.
+  if (isRecord(before) && isRecord(after)) {
+    const [b, a] = [before, after];
+    const changed = Object.keys({ ...b, ...a }).filter((k) => JSON.stringify(b[k]) !== JSON.stringify(a[k]));
+    before = Object.fromEntries(changed.map((k) => [k, b[k]]));
+    after = Object.fromEntries(changed.map((k) => [k, a[k]]));
+  }
   db.audit.push({ id: uid(), at: now(), role, entity, entityId, action, before, after, reason });
 }
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** Sends a hand-off notification to the roles that act next. */
 export function notify(db: Db, from: Role, to: Role[], message: string, link: string) {

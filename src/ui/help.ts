@@ -1,5 +1,3 @@
-import type { Role } from '../domain/types';
-
 /** Every tooltip's wording lives here, so help text is edited in one place. */
 
 export const NAV_HELP: Record<string, string> = {
@@ -16,52 +14,19 @@ export const NAV_HELP: Record<string, string> = {
   '/audit': 'Every change made in the app: who, when, what changed and why.',
   '/suppliers': 'People you buy from: GSTIN, state (decides GST type) and payment terms.',
   '/customers': 'People you sell to: GSTIN, state, credit limit and payment terms.',
-  '/items': 'Spices you trade, with HSN, GST %, bag sizes, quality limits and grades.',
+  '/items': 'Products: spices you trade, with HSN, GST code, bag sizes, quality limits and grades.',
+  '/attendance': 'Log your working day in and out with your location; managers see everyone.',
+  '/visits': 'Assign visits to field staff and see what they did, when and where.',
+  '/employees': 'Staff who log their day, their designation and which of them work in the field.',
+  '/masters': 'Every master: terms, payment terms, GST codes, addresses, statuses, roles and permissions.',
   '/settings': 'Company details, approval limits and over-receipt tolerance.',
 };
 
-export const ROLE_HELP: Record<Role, string> = {
-  owner: 'Can do everything, including settings and all approvals.',
-  purchase_mgr: 'Creates, approves and sends POs; edits masters.',
-  purchase_exec: 'Creates and sends POs; approval goes to a manager.',
-  qc: 'Records quality inspection results on goods receipts.',
-  warehouse: 'Receives and posts GRNs, reserves stock, creates and posts dispatches.',
-  sales_mgr: 'Creates and approves SOs, reserves stock; edits masters.',
-  sales_exec: 'Creates sales orders; approval goes to a manager.',
-  accounts: 'Posts purchase/sales invoices and records payments and receipts.',
-  auditor: 'Can view everything but change nothing.',
-};
-
-export const STATUS_HELP: Record<string, string> = {
-  Draft: 'Still being prepared; can be edited and has no effect yet.',
-  Submitted: 'Waiting for a manager to approve it.',
-  Approved: 'Approved; ready to be sent to the supplier.',
-  Sent: 'Sent to the supplier; goods can be received against it.',
-  Confirmed: 'Approved order; stock can be reserved and dispatched.',
-  'Partially Received': 'Some of the ordered quantity has been received.',
-  Received: 'The full ordered quantity has been received.',
-  'Partially Reserved': 'Some of the ordered quantity has stock reserved.',
-  Reserved: 'All of the order has stock reserved for it.',
-  'Partially Dispatched': 'Some of the order has left the warehouse.',
-  Dispatched: 'Goods have left the warehouse.',
-  Delivered: 'The customer has received the goods.',
-  'Inspection Pending': 'Weighed in, waiting for a QC result.',
-  Inspected: 'QC done; ready to post accepted stock into lots.',
-  Posted: 'Final: stock or accounts have been updated and it can no longer be edited.',
-  'Partially Paid': 'Part of the amount has been paid.',
-  Paid: 'Fully paid.',
-  Overdue: 'Past its due date and not fully paid.',
-  Rejected: 'Turned down; no further action possible.',
-  Cancelled: 'Cancelled; it has no effect.',
-  Closed: 'Finished; nothing more will happen on it.',
-  Active: 'Can be used on new documents.',
-  Inactive: 'Hidden from new documents; history is kept.',
-  active: 'Stock is held for this order and cannot be sold to anyone else.',
-  consumed: 'The reserved stock has been dispatched.',
-  released: 'The reservation was given up; stock is available again.',
-};
-
 export const ACTION_HELP = {
+  'Log in': 'Start your working day. Your location is recorded.',
+  'Log out': 'End your working day. Your location is recorded.',
+  'Print invoice': 'Open this sales invoice as a document to print or save as PDF and send to the customer.',
+  'Print PO': 'Open this PO as a document laid out like the purchase order template, ready to print or save as PDF.',
   'Reset demo data': 'Throw away everything entered and reload the sample data.',
   'Record supplier payment': 'Record money paid to a supplier and set it against their invoices.',
   'Record customer receipt': 'Record money received from a customer and set it against their invoices.',
@@ -103,11 +68,16 @@ export const ACTION_HELP = {
 } as const;
 
 export const FIELD_HELP = {
+  'Reports to': 'Their manager. Shown on the field screen profile with a call link.',
+  'Base city': 'The town they work from; visits are usually planned around it.',
+  'Emergency phone': 'Who to call if something happens in the field. Shown on their profile.',
+  'I am': 'Who is using this device. It is remembered, so you only pick it once.',
   'Acting as': 'Pretend to be this role. There is no login in the prototype; buttons you are not allowed to use are hidden.',
   Reference: 'Bank UTR or cheque number, to match against the bank statement.',
   GSTIN: "The party's 15-character GST number; printed on invoices.",
   State: 'Same state as the company means CGST + SGST; another state means IGST.',
-  'Credit limit': 'Orders that take the unpaid total above this need Sales Manager approval.',
+  'Credit limit': 'The most this customer may owe us. Sales orders that take their unpaid total above it need Sales Manager approval.',
+  'Supplier credit limit': 'The most we may owe this supplier. POs that take our unpaid total above it need Purchase Manager approval.',
   'Payment terms': 'Days after the invoice date that payment is due; used for ageing and Overdue.',
   SKU: 'Short code for the item, unique across items.',
   HSN: 'Harmonised System code for GST; printed on invoices.',
@@ -135,6 +105,25 @@ export const FIELD_HELP = {
   'Vehicle number': 'Registration number of the truck carrying the goods.',
   'E-way bill no.': 'Government e-way bill needed to move goods above ₹50,000.',
   'Dispatch kg': 'kg leaving now; cannot exceed what is reserved for this lot.',
+  Requisitioner: 'Who asked for this purchase; printed on the PO.',
+  'Ship-to attention': 'Person at the godown who receives the goods.',
+  'Ship via': 'How the goods travel, e.g. supplier truck, road transport, rail.',
+  'F.O.B.': 'The place the transport term refers to, e.g. "FOB Unjha" or "CFR Hyderabad".',
+  'Shipment date': 'When the goods are dispatched. Must fall between the order date and the delivery date.',
+  'Payment currency': 'Currency the payment is made in. A label only: rates and totals stay in ₹.',
+  'Order payment terms': 'When and how payment is made, e.g. "Net 30 days" or "50% advance". Defaults from the party\'s credit terms.',
+  'Ship from': 'Where the goods are dispatched from: the supplier\'s city on a PO, our godown on an SO.',
+  'Ship to': 'Where the goods are delivered: our godown on a PO, the customer\'s city on an SO.',
+  'Insurance borne by': 'Who insures the goods in transit: the buyer or the seller.',
+  'Transport terms': 'Incoterm: who pays freight and carries the risk, and up to which point.',
+  'Shipping marks': 'Marks printed on every package so the godown can identify it, e.g. "YS SPICES / PO no. / bag no.".',
+  Package: 'How the goods are packed, with the size and weight of one package.',
+  'S&H': 'Shipping and handling charged by the supplier on this PO; added to the PO total after GST.',
+  'Other charges': 'Any other charge on this PO, e.g. loading or packing; added to the PO total.',
+  'Contact person': 'Who to speak to at this party; printed on POs.',
+  Pincode: '6-digit postal code.',
+  Address: 'Street address printed on documents.',
+  'Godown address': 'Delivery address printed in the PO Ship To box.',
 } as const;
 
 export const STAT_HELP: Record<string, string> = {
@@ -247,3 +236,8 @@ export const COLUMN_HELP: Record<string, string> = {
   Vehicle: 'Truck registration number.',
   When: 'Date and time.',
 };
+
+/** Label of the pending-work dot on a module or an account. */
+export const waitingLabel = (n: number, who = 'you') => `${n} task${n === 1 ? '' : 's'} waiting for ${who}`;
+
+/** What each transport term (Incoterm) means for a domestic spice PO. */
