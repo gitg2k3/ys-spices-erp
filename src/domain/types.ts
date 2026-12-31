@@ -37,6 +37,7 @@ export interface Settings {
 
 export interface Party {
   id: string;
+  code: string; // SUP-001 or CUS-001, given on the first save and never changed
   kind: 'supplier' | 'customer';
   name: string;
   gstin: string;
@@ -357,7 +358,8 @@ export interface Allocation {
 export interface Payment {
   id: string;
   number: string;
-  direction: 'in' | 'out'; // in = customer receipt, out = supplier payment
+  direction: 'in' | 'out'; // in = customer receipt, out = supplier payment or customer refund
+  isRefund?: boolean; // credit paid back to a customer; its allocation is negative, so the invoice counts as paid by that much less
   partyId: string;
   date: string;
   amount: number;
@@ -385,6 +387,7 @@ export interface Notification {
   at: string;
   fromRole: Role;
   toRoles: Role[];
+  toEmployeeId?: string; // set when it is for one person only; toRoles is then empty
   message: string;
   link: string;
   readBy: Role[];
@@ -455,6 +458,7 @@ export interface Attendance {
   loginLoc: GeoFix;
   logoutAt?: string;
   logoutLoc?: GeoFix;
+  logoutAlertAt?: string; // when HR and the Owner were told that the log out is missing
   note?: string;
   workType?: WorkType;
   selfie?: string; // small JPEG data: URL taken at log in

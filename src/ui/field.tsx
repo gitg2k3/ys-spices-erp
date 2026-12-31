@@ -5,9 +5,10 @@ import { useDb } from '../domain/store';
 import { addDays, today } from '../domain/core';
 import { activeCodes, findCode } from '../domain/codes';
 import { cancelVisit, completeVisit, hoursText, monthStats, openEntry, saveVisit, timeOf, type VisitInput } from '../domain/services/hr';
+import { inbox, isUnread, markRead } from '../domain/services/notifications';
 import { roleLabel } from '../domain/permissions';
 import type { GeoFix, Visit } from '../domain/types';
-import { Button, Block, DataTable, DateField, Page, StatusLabel, signIn, useAction, useCan, useMe, useReasonDialog, SelectField, ItemRow, ItemList, TextField, EditDialog } from './shared';
+import { Button, Block, DataTable, DateField, Page, StatusLabel, partyLabel, signIn, useAction, useCan, useMe, useReasonDialog, useRole, SelectField, ItemRow, ItemList, TextField, EditDialog } from './shared';
 import { ACTION_HELP } from './help';
 import { CameraCapture, PhotoProof } from './camera';
 import { DayCard, Place, rows } from './hr';
@@ -101,6 +102,34 @@ function useMine(empId: string) {
   return { db, now, visits, todays };
 }
 
+/** Unread messages to this person, e.g. a decision on their leave. Role hand-offs stay in the ERP, where they are acted on. */
+const Messages = defineComponent((props: { empId: string; onOpen: () => void }) => {
+  const { run, alert } = useAction();
+  return () => {
+    const role = useRole();
+    const mine = inbox(useDb(), role, props.empId).filter((n) => n.toEmployeeId && isUnread(n, role));
+    if (!mine.length) return null;
+    return (
+      <Block title="Messages">
+        {alert()}
+        <ItemList>
+          {mine.map((n) => (
+            <ItemRow
+              key={n.id}
+              label={n.message}
+              description="Tap to see your leave"
+              onClick={() => {
+                run((d, r) => markRead(d, r, [n.id]));
+                props.onOpen();
+              }}
+            />
+          ))}
+        </ItemList>
+      </Block>
+    );
+  };
+});
+
 const HomeTab = defineComponent((props: { empId: string; goTo: (t: TabKey) => void }) => () => {
   const { empId, goTo } = props;
   const { db, now, visits, todays } = useMine(empId);
@@ -112,6 +141,7 @@ const HomeTab = defineComponent((props: { empId: string; goTo: (t: TabKey) => vo
   const party = next && db.parties.find((p) => p.id === next.partyId)?.name;
   return (
     <>
+      <Messages empId={empId} onOpen={() => goTo('logs')} />
       <Announcements />
       <Block title={`${greeting}, ${emp.name.split(' ')[0]}`}>
         <span class="text-ink-gray-6">{dayName(now)}</span>
@@ -467,6 +497,7 @@ export const VisitsPage = defineComponent(() => {
                     label="Cancel"
                     tooltip="Cancel this visit; a reason is needed"
                     onClick={() => reason.ask(`Cancel visit: ${v.purpose}`, (why) => run((d, r) => cancelVisit(d, r, v.id, why)))}
+                    theme="red"
                     variant="ghost"
                   />
                 </div>
@@ -477,15 +508,17 @@ export const VisitsPage = defineComponent(() => {
         <EditDialog title={editing.value?.id ? 'Edit visit' : 'Assign visit'} isOpen={editing.value !== null} onClose={() => (editing.value = null)} onSave={save} alert={editing.value && alert()}>
           {f && (
             <>
-              <SelectField
-                label="Employee"
-                value={f.employeeId || undefined}
-                onChange={(v) => set({ employeeId: v ?? '' })}
-                options={db.employees
-                  .filter((e) => e.active && e.isField)
-                  .map((e) => ({ value: e.id, label: e.name, description: findCode(db, 'designations', e.designationCode)?.name ?? e.designation }))}
-              />
-              <DateField label="Date" value={f.date} onChange={(v) => set({ date: v })} />
+              <div class="grid gap-4 sm:grid-cols-2">
+                <SelectField
+                  label="Employee"
+                  value={f.employeeId || undefined}
+                  onChange={(v) => set({ employeeId: v ?? '' })}
+                  options={db.employees
+                    .filter((e) => e.active && e.isField)
+                    .map((e) => ({ value: e.id, label: e.name, description: findCode(db, 'designations', e.designationCode)?.name ?? e.designation }))}
+                />
+                <DateField label="Date" value={f.date} onChange={(v) => set({ date: v })} />
+              </div>
               <SelectField
                 hasClear
                 label="Supplier / customer"
@@ -495,7 +528,7 @@ export const VisitsPage = defineComponent(() => {
                   const p = db.parties.find((x) => x.id === v);
                   set({ partyId: v ?? undefined, ...(p && !f.place ? { place: p.city } : {}) });
                 }}
-                options={db.parties.filter((p) => p.active).map((p) => ({ value: p.id, label: p.name, description: `${p.kind} · ${p.city}` }))}
+                options={db.parties.filter((p) => p.active).map((p) => ({ value: p.id, label: partyLabel(p), description: `${p.kind} · ${p.city}` }))}
               />
               <SelectField
                 hasClear

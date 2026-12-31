@@ -1,6 +1,6 @@
 import { defineComponent, type VNodeChild } from 'vue';
 import { Button } from './button';
-import { CURRENCIES, PACKAGE_TYPES, type Item, type TradeTerms, type Unit } from '../../domain/types';
+import { CURRENCIES, PACKAGE_TYPES, type Item, type Party, type TradeTerms, type Unit } from '../../domain/types';
 import { useDb } from '../../domain/store';
 import { activeCodes } from '../../domain/codes';
 import { lineTaxable, toKg, type LineInput } from '../../domain/core';
@@ -10,9 +10,15 @@ import { inr, kg } from './format';
 import { DateField, NumberField, SelectField, TextField } from './fields';
 import { Block, DataTable } from './layout';
 
+/** "SUP-004 · Unjha Spice Traders": lists and pickers can be searched by code or name. */
+export const partyLabel = (p: Party) => `${p.code} · ${p.name}`;
+
 export function usePartyName() {
   const db = useDb();
-  return (id: string) => db.parties.find((p) => p.id === id)?.name ?? '?';
+  return (id: string) => {
+    const p = db.parties.find((x) => x.id === id);
+    return p ? partyLabel(p) : '?';
+  };
 }
 
 export function useItemGrade() {
@@ -29,7 +35,7 @@ export const PartySelect = defineComponent((props: { kind: 'supplier' | 'custome
       hasSearch
       value={value || undefined}
       onChange={(v) => onChange(v ?? '')}
-      options={db.parties.filter((p) => p.kind === kind && p.active && p.approval === 'Approved').map((p) => ({ value: p.id, label: p.name, description: p.state }))}
+      options={db.parties.filter((p) => p.kind === kind && p.active && p.approval === 'Approved').map((p) => ({ value: p.id, label: partyLabel(p), description: p.state }))}
     />
   );
 });
@@ -68,7 +74,7 @@ export const LineEditor = defineComponent((props: { lines: LineInput[]; onChange
               <SelectField
                 label="Item"
                 isLabelHidden
-                width={180}
+                width={170}
                 value={l.itemId || undefined}
                 onChange={(v) => set(i, { itemId: v ?? '', gradeId: '', bagKg: undefined })}
                 options={db.items.filter((it) => it.active).map((it) => ({ value: it.id, label: it.name }))}
@@ -76,16 +82,16 @@ export const LineEditor = defineComponent((props: { lines: LineInput[]; onChange
               <SelectField
                 label="Grade"
                 isLabelHidden
-                width={150}
+                width={130}
                 value={l.gradeId || undefined}
                 onChange={(v) => set(i, { gradeId: v ?? '', rate: (v && props.priceKind && priceFor(db, props.priceKind, v, props.partyId)) || l.rate })}
                 options={db.grades.filter((g) => g.itemId === l.itemId).map((g) => ({ value: g.id, label: g.code, description: g.name }))}
               />,
-              <NumberField label="Quantity" isLabelHidden width={100} value={l.qty} min={0} step={0.001} onChange={(v) => set(i, { qty: v })} />,
+              <NumberField label="Quantity" isLabelHidden width={90} value={l.qty} min={0} step={0.001} onChange={(v) => set(i, { qty: v })} />,
               <SelectField
                 label="Unit"
                 isLabelHidden
-                width={110}
+                width={100}
                 value={l.unit}
                 onChange={(v) => set(i, { unit: (v ?? 'kg') as Unit, bagKg: v === 'bag' ? item?.bagSizesKg[0] : undefined })}
                 options={UNITS}
@@ -94,7 +100,7 @@ export const LineEditor = defineComponent((props: { lines: LineInput[]; onChange
                 <SelectField
                   label="Bag size"
                   isLabelHidden
-                  width={100}
+                  width={90}
                   value={l.bagKg ? String(l.bagKg) : undefined}
                   onChange={(v) => set(i, { bagKg: Number(v) })}
                   options={(item?.bagSizesKg ?? []).map((b) => ({ value: String(b), label: `${b} kg` }))}
@@ -104,8 +110,8 @@ export const LineEditor = defineComponent((props: { lines: LineInput[]; onChange
               ),
               <span class="tabular-nums">{kg(baseKg)}</span>,
               ...(props.isQtyOnly ? [] : [
-              <NumberField label="Rate" isLabelHidden width={110} value={l.rate} min={0} step={0.01} onChange={(v) => set(i, { rate: v })} />,
-              <NumberField label="Discount" isLabelHidden width={80} value={l.discountPct} min={0} max={99} step={0.5} onChange={(v) => set(i, { discountPct: v })} />,
+              <NumberField label="Rate" isLabelHidden width={100} value={l.rate} min={0} step={0.01} onChange={(v) => set(i, { rate: v })} />,
+              <NumberField label="Discount" isLabelHidden width={70} value={l.discountPct} min={0} max={99} step={0.5} onChange={(v) => set(i, { discountPct: v })} />,
               <span class="tabular-nums">{inr(lineTaxable(baseKg, l.rate, l.discountPct))}</span>,
               ]),
               <Button label="Remove" tooltip={ACTION_HELP['Remove']} onClick={() => onChange(lines.filter((_, j) => j !== i))} variant="ghost" />,
@@ -134,7 +140,7 @@ export const TradeTermsFields = defineComponent(<T extends TradeTerms>(props: { 
   return (
     <>
       <Block title="Dates & payment">
-        <div class="grid gap-4 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-5">
+        <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {dates}
           <DateField label="Shipment date" labelTooltip={FIELD_HELP['Shipment date']} value={value.shipmentDate} onChange={(v) => set({ shipmentDate: v })} />
           <SelectField
@@ -199,8 +205,6 @@ export const TradeTermsFields = defineComponent(<T extends TradeTerms>(props: { 
           />
           <TextField label="Named place" labelTooltip={FIELD_HELP['F.O.B.']} isOptional value={value.fob} onChange={(v) => set({ fob: v })} />
           <TextField label="Shipping marks" labelTooltip={FIELD_HELP['Shipping marks']} isOptional value={value.shippingMarks} onChange={(v) => set({ shippingMarks: v })} />
-        </div>
-        <div class="grid gap-4 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-5">
           <SelectField
             label="Package"
             labelTooltip={FIELD_HELP['Package']}

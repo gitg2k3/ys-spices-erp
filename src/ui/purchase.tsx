@@ -5,7 +5,7 @@ import { useDb } from '../domain/store';
 import { docTaxable, r3, sum, today, type LineInput } from '../domain/core';
 import { approvePo, cancelOrClosePo, defaultShipping, poDisplayStatus, poLineReceivedKg, rejectPo, revisePo, savePo, sendPo, submitPo } from '../domain/services/procurement';
 import { cancelGrn, createGrn, postGrn, recordQc } from '../domain/services/receiving';
-import { billableKg, createPurchaseInvoice } from '../domain/services/finance';
+import { autoBillNo, billableKg, createPurchaseInvoice } from '../domain/services/finance';
 import type { GoodsReceipt, GrnLine, PoShipping } from '../domain/types';
 import { roleLabel } from '../domain/permissions';
 import {
@@ -15,6 +15,7 @@ import {
   DateField,
   Facts,
   LineEditor,
+  OnCard,
   Page,
   PartySelect,
   StatusLabel,
@@ -103,7 +104,7 @@ export const PoForm = defineComponent(() => {
         title={po ? `Edit ${po.number}` : 'New purchase order'}
         actions={
           <>
-            <Button label="Cancel" tooltip={ACTION_HELP['Cancel']} onClick={() => router.back()} variant="ghost" />
+            <Button label="Cancel" tooltip={ACTION_HELP['Cancel']} onClick={() => router.back()} />
             <Button label="Save draft" tooltip={ACTION_HELP['Save draft']} onClick={save} variant="solid" />
           </>
         }>
@@ -183,6 +184,13 @@ export const PoDetail = defineComponent(() => {
         actions={
           <>
             <Button label="Print PO" tooltip={ACTION_HELP['Print PO']} route={`/purchase/${po.id}/print`} />
+            {open && canApprove && (
+              <Button
+                label={status === 'Partially Received' ? 'Close balance' : 'Cancel PO'}
+                onClick={() => reason.ask(status === 'Partially Received' ? 'Close the open balance' : 'Cancel this PO', (why) => run((d, r) => cancelOrClosePo(d, r, po.id, why)))}
+                theme="red"
+              />
+            )}
             {po.status === 'Draft' && canCreate && (
               <>
                 <Button label="Edit" tooltip={ACTION_HELP['Edit']} route={`/purchase/${po.id}/edit`} />
@@ -196,17 +204,10 @@ export const PoDetail = defineComponent(() => {
                 <Button label="Approve" tooltip={ACTION_HELP['Approve']} onClick={() => run((d, r) => approvePo(d, r, po.id))} variant="solid" />
               </>
             )}
+            <CreateMenu options={['Approved', 'Sent', 'Partially Received'].includes(status) && canReceive ? [{ label: 'Goods receipt', route: `/grn/new?po=${po.id}` }] : []} isSecondary={po.status === 'Approved' && canSend} />
             {po.status === 'Approved' && canSend && (
               <Button label="Mark sent to supplier" tooltip={ACTION_HELP['Mark sent to supplier']} onClick={() => run((d, r) => sendPo(d, r, po.id))} variant="solid" />
             )}
-            {open && canApprove && (
-              <Button
-                label={status === 'Partially Received' ? 'Close balance' : 'Cancel PO'}
-                onClick={() => reason.ask(status === 'Partially Received' ? 'Close the open balance' : 'Cancel this PO', (why) => run((d, r) => cancelOrClosePo(d, r, po.id, why)))}
-                variant="ghost"
-              />
-            )}
-            <CreateMenu options={['Approved', 'Sent', 'Partially Received'].includes(status) && canReceive ? [{ label: 'Goods receipt', route: `/grn/new?po=${po.id}` }] : []} />
           </>
         }>
         {alert()}
@@ -311,23 +312,25 @@ export const GrnNew = defineComponent(() => {
         subtitle={`Against ${po.number}`}
         actions={
           <>
-            <Button label="Cancel" tooltip={ACTION_HELP['Cancel']} onClick={() => router.back()} variant="ghost" />
+            <Button label="Cancel" tooltip={ACTION_HELP['Cancel']} onClick={() => router.back()} />
             <Button label="Create GRN" tooltip={ACTION_HELP['Create GRN']} onClick={save} variant="solid" />
           </>
         }>
         {alert()}
-        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          <DateField label="Received on" value={receivedAt.value} onChange={(v) => (receivedAt.value = v)} />
-          <NumberField
-            label="Freight / unloading"
-            labelTooltip={FIELD_HELP['Freight / unloading']}
-            units="₹"
-            description="Spread over the lots by kg"
-            value={freight.value}
-            min={0}
-            onChange={(v) => (freight.value = v)}
-          />
-        </div>
+        <OnCard padding="p-4">
+          <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <DateField label="Received on" value={receivedAt.value} onChange={(v) => (receivedAt.value = v)} />
+            <NumberField
+              label="Freight / unloading"
+              labelTooltip={FIELD_HELP['Freight / unloading']}
+              units="₹"
+              description="Spread over the lots by kg"
+              value={freight.value}
+              min={0}
+              onChange={(v) => (freight.value = v)}
+            />
+          </div>
+        </OnCard>
         <Block title="Weighment">
           <DataTable
             columns={['Item / grade', 'Open balance', 'Gross kg', 'Tare kg', 'Net kg', 'Packages', 'Supplier lot']}
@@ -362,54 +365,52 @@ const QcForm = defineComponent((props: { grn: GoodsReceipt; line: GrnLine }) => 
     const db = useDb();
     const item = db.items.find((i) => i.id === line.itemId)!;
     return (
-      <section class="rounded-6 border border-outline-gray-2 bg-surface-base p-5">
-        <div class="flex flex-col gap-4">
-          <div class="flex items-center justify-between">
-            <h3 class="text-base font-semibold text-ink-gray-9">QC — {item.name} / {db.grades.find((g) => g.id === line.gradeId)?.code}</h3>
-            <span class="text-ink-gray-6">Net {kg(line.netKg)}</span>
-          </div>
-          {alert()}
-          <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            {item.qualityParams.map((p) => {
-              const v = results.value[p.name];
-              const bad = v !== undefined && ((p.max !== undefined && v > p.max) || (p.min !== undefined && v < p.min));
-              const spec = `${p.min !== undefined ? `≥ ${p.min}` : ''}${p.max !== undefined ? `≤ ${p.max}` : ''}`;
-              return (
-                <NumberField
-                  key={p.name}
-                  label={p.name}
-                  description={`Spec ${spec}`}
-                  value={v}
-                  step={0.01}
-                  onChange={(n) => (results.value = { ...results.value, [p.name]: n })}
-                  warning={bad ? 'Out of spec' : undefined}
-                />
-              );
-            })}
-          </div>
-          <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <NumberField label="Accepted kg" labelTooltip={FIELD_HELP['Accepted kg']} min={0} step={0.001} value={acceptedKg.value} onChange={(v) => (acceptedKg.value = v)} />
-            <NumberField label="Rejected kg" labelTooltip={FIELD_HELP['Rejected kg']} min={0} step={0.001} value={rejectedKg.value} onChange={(v) => (rejectedKg.value = v)} />
-            <NumberField
-              label="Held kg"
-              labelTooltip={FIELD_HELP['Held kg']}
-              description="Quarantine, pending results"
-              min={0}
-              step={0.001}
-              value={heldKg.value}
-              onChange={(v) => (heldKg.value = v)}
-            />
-            <TextField label="Remarks" isOptional value={remarks.value} onChange={(v) => (remarks.value = v)} />
-          </div>
-          <div class="flex items-center justify-end">
-            <Button
-              label="Save QC result"
-              tooltip={ACTION_HELP['Save QC result']}
-              onClick={() =>
-                run((d, r) => recordQc(d, r, grn.id, line.id, { results: results.value, acceptedKg: acceptedKg.value, rejectedKg: rejectedKg.value, heldKg: heldKg.value, remarks: remarks.value }))
-              }
-            />
-          </div>
+      <section class="flex flex-col gap-4 border-t border-outline-gray-2 pt-4 first-of-type:border-t-0 first-of-type:pt-0">
+        <div class="flex items-center justify-between">
+          <h3 class="font-semibold text-ink-gray-9">QC — {item.name} / {db.grades.find((g) => g.id === line.gradeId)?.code}</h3>
+          <span class="tabular-nums text-ink-gray-6">Net {kg(line.netKg)}</span>
+        </div>
+        {alert()}
+        <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {item.qualityParams.map((p) => {
+            const v = results.value[p.name];
+            const bad = v !== undefined && ((p.max !== undefined && v > p.max) || (p.min !== undefined && v < p.min));
+            const spec = `${p.min !== undefined ? `≥ ${p.min}` : ''}${p.max !== undefined ? `≤ ${p.max}` : ''}`;
+            return (
+              <NumberField
+                key={p.name}
+                label={p.name}
+                description={`Spec ${spec}`}
+                value={v}
+                step={0.01}
+                onChange={(n) => (results.value = { ...results.value, [p.name]: n })}
+                warning={bad ? 'Out of spec' : undefined}
+              />
+            );
+          })}
+        </div>
+        <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <NumberField label="Accepted kg" labelTooltip={FIELD_HELP['Accepted kg']} min={0} step={0.001} value={acceptedKg.value} onChange={(v) => (acceptedKg.value = v)} />
+          <NumberField label="Rejected kg" labelTooltip={FIELD_HELP['Rejected kg']} min={0} step={0.001} value={rejectedKg.value} onChange={(v) => (rejectedKg.value = v)} />
+          <NumberField
+            label="Held kg"
+            labelTooltip={FIELD_HELP['Held kg']}
+            description="Quarantine, pending results"
+            min={0}
+            step={0.001}
+            value={heldKg.value}
+            onChange={(v) => (heldKg.value = v)}
+          />
+          <TextField label="Remarks" isOptional value={remarks.value} onChange={(v) => (remarks.value = v)} />
+        </div>
+        <div class="flex items-center justify-end">
+          <Button
+            label="Save QC result"
+            tooltip={ACTION_HELP['Save QC result']}
+            onClick={() =>
+              run((d, r) => recordQc(d, r, grn.id, line.id, { results: results.value, acceptedKg: acceptedKg.value, rejectedKg: rejectedKg.value, heldKg: heldKg.value, remarks: remarks.value }))
+            }
+          />
         </div>
       </section>
     );
@@ -440,8 +441,8 @@ export const GrnDetail = defineComponent(() => {
         subtitle={party(po.supplierId)}
         actions={
           <>
+            {grn.status !== 'Cancelled' && !invoices.length && canPost && <Button label="Cancel receipt" tooltip={ACTION_HELP['Cancel receipt']} onClick={() => reason.ask(`Cancel ${grn.number}`, (why) => run((d, r) => cancelGrn(d, r, grn.id, why)))} theme="red" />}
             {grn.status === 'Inspected' && canPost && <Button label="Post to stock" tooltip={ACTION_HELP['Post to stock']} onClick={() => run((d, r) => postGrn(d, r, grn.id))} variant="solid" />}
-            {grn.status !== 'Cancelled' && !invoices.length && canPost && <Button label="Cancel receipt" tooltip={ACTION_HELP['Cancel receipt']} onClick={() => reason.ask(`Cancel ${grn.number}`, (why) => run((d, r) => cancelGrn(d, r, grn.id, why)))} variant="ghost" />}
             <CreateMenu options={grn.status === 'Posted' && (!invoices.length || toBill > 0) && canInvoice ? [{ label: 'Supplier invoice', route: `/invoices/purchase/new?grn=${grn.id}` }] : []} />
           </>
         }>
@@ -512,7 +513,7 @@ export const PurchaseInvoiceNew = defineComponent(() => {
   const po = grn && db.pos.find((p) => p.id === grn.poId);
     const router = useRouter();
   const { run, alert } = useAction();
-  const supplierInvoiceNo = shallowRef('');
+  const supplierInvoiceNo = shallowRef(po ? autoBillNo(db, po.supplierId) : '');
   const date = shallowRef(today());
   const rows = shallowRef((grn?.lines ?? []).map((l) => ({ grnLineId: l.id, kg: billableKg(db, grn!, l), rate: po?.lines.find((pl) => pl.id === l.poLineId)?.rate ?? 0 })));
   return () => {
@@ -532,22 +533,24 @@ export const PurchaseInvoiceNew = defineComponent(() => {
         subtitle={`For ${grn.number}`}
         actions={
           <>
-            <Button label="Cancel" tooltip={ACTION_HELP['Cancel']} onClick={() => router.back()} variant="ghost" />
+            <Button label="Cancel" tooltip={ACTION_HELP['Cancel']} onClick={() => router.back()} />
             <Button label="Post purchase invoice" tooltip={ACTION_HELP['Post purchase invoice']} onClick={save} variant="solid" />
           </>
         }>
         {alert()}
         <Alert theme="blue" title="Three-way match" description="Quantity and rate start at the accepted kg not billed yet and the PO rate. Any difference is flagged on the invoice." />
-        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          <TextField
-            label="Supplier's invoice number"
-            labelTooltip={FIELD_HELP["Supplier's invoice number"]}
-            isRequired
-            value={supplierInvoiceNo.value}
-            onChange={(v) => (supplierInvoiceNo.value = v)}
-          />
-          <DateField label="Invoice date" value={date.value} onChange={(v) => (date.value = v)} />
-        </div>
+        <OnCard padding="p-4">
+          <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <TextField
+              label="Supplier's invoice number"
+              labelTooltip={FIELD_HELP["Supplier's invoice number"]}
+              description="Filled in from the supplier's code. If their bill has its own number, type that instead: GST claims need it."
+              value={supplierInvoiceNo.value}
+              onChange={(v) => (supplierInvoiceNo.value = v)}
+            />
+            <DateField label="Invoice date" value={date.value} onChange={(v) => (date.value = v)} />
+          </div>
+        </OnCard>
         <DataTable
           columns={['Item / grade', 'To bill', 'Invoiced kg', 'Rate ₹/kg']}
           rows={grn.lines.map((l, i) => ({

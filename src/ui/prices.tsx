@@ -4,7 +4,7 @@ import { useDb } from '../domain/store';
 import { today } from '../domain/core';
 import type { ItemPrice } from '../domain/types';
 import { savePrice } from '../domain/services/pricing';
-import { Button, DataTable, DateField, EditDialog, NumberField, Page, SelectField, StatusLabel, inr, useAction, useCan, useItemGrade, usePartyName } from './shared';
+import { Button, DataTable, DateField, EditDialog, NumberField, Page, SelectField, StatusLabel, inr, partyLabel, useAction, useCan, useItemGrade, usePartyName } from './shared';
 import { ACTION_HELP, FIELD_HELP } from './help';
 
 const KINDS = [{ value: 'selling', label: 'Selling' }, { value: 'buying', label: 'Buying' }];
@@ -66,11 +66,13 @@ export const PricesPage = defineComponent(() => {
                 description={`Leave empty for every ${who}`}
                 value={form.partyId ?? null}
                 onChange={(v) => set({ partyId: v ?? undefined })}
-                options={db.parties.filter((p) => p.kind === who && p.active).map((p) => ({ value: p.id, label: p.name }))}
+                options={db.parties.filter((p) => p.kind === who && p.active).map((p) => ({ value: p.id, label: partyLabel(p) }))}
               />
               <NumberField label="Rate" isRequired units="₹/kg" min={0} step={0.01} value={form.rate} onChange={(v) => set({ rate: v })} />
-              <DateField label="Valid from" value={form.validFrom} onChange={(v) => set({ validFrom: v })} />
-              <DateField label="Valid to (optional)" labelTooltip={FIELD_HELP['Price valid to']} value={form.validTo ?? ''} onChange={(v) => set({ validTo: v || undefined })} />
+              <div class="grid gap-4 sm:grid-cols-2">
+                <DateField label="Valid from" value={form.validFrom} onChange={(v) => set({ validFrom: v })} />
+                <DateField label="Valid to (optional)" labelTooltip={FIELD_HELP['Price valid to']} value={form.validTo ?? ''} onChange={(v) => set({ validTo: v || undefined })} />
+              </div>
             </>
           )}
         </EditDialog>

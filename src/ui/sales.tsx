@@ -15,6 +15,7 @@ import {
   DateField,
   Facts,
   LineEditor,
+  OnCard,
   Page,
   PartySelect,
   StatusLabel,
@@ -100,7 +101,7 @@ export const SoForm = defineComponent(() => {
         title={so ? `Edit ${so.number}` : 'New sales order'}
         actions={
           <>
-            <Button label="Cancel" tooltip={ACTION_HELP['Cancel']} onClick={() => router.back()} variant="ghost" />
+            <Button label="Cancel" tooltip={ACTION_HELP['Cancel']} onClick={() => router.back()} />
             <Button label="Save draft" tooltip={ACTION_HELP['Save draft']} onClick={save} variant="solid" />
           </>
         }>
@@ -120,7 +121,7 @@ export const SoForm = defineComponent(() => {
                   ['Credit terms', `${customer.termsDays} days`],
                 ]}
               />
-              <span class="text-ink-gray-6">
+              <span class="tabular-nums text-ink-gray-6">
                 Credit limit {inr(customer.creditLimit)} · current exposure {inr(customerExposure(db, customer.id, id))}
               </span>
             </>
@@ -166,35 +167,32 @@ const ManualReserve = defineComponent((props: { soId: string }) => {
     const line = so.lines.find((l) => l.id === soLineId.value);
     const lots = db.lots.filter((l) => line && l.itemId === line.itemId && l.gradeId === line.gradeId && lotAtp(db, l.id) > 0);
     return (
-      <section class="rounded-6 border border-outline-gray-2 bg-surface-base p-5">
-        <div class="flex flex-col gap-4">
-          <h3 class="text-base font-semibold text-ink-gray-9">Manual batch selection</h3>
-          {alert()}
-          <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <SelectField
-              label="SO line"
-              value={soLineId.value || undefined}
-              onChange={(v) => {
-                soLineId.value = v ?? '';
-                lotId.value = '';
-              }}
-              options={so.lines.map((l) => ({ value: l.id, label: ig(l.itemId, l.gradeId), description: `${kg(soLineStats(db, l).toReserveKg)} to reserve` }))}
-            />
-            <SelectField
-              label="Lot"
-              value={lotId.value || undefined}
-              onChange={(v) => (lotId.value = v ?? '')}
-              placeholder={lots.length ? undefined : 'No lot with stock to promise'}
-              options={lots.map((l) => ({ value: l.id, label: l.code, description: `Received ${l.receivedDate} · ATP ${kg(lotAtp(db, l.id))}` }))}
-            />
-            <NumberField label="Quantity" labelTooltip={FIELD_HELP['Quantity']} units="kg" min={0} step={0.001} value={qty.value} onChange={(v) => (qty.value = v)} />
-            <TextField label="Reason" description="Required when picking a batch by hand" value={reason.value} onChange={(v) => (reason.value = v)} />
-          </div>
-          <div class="flex items-center justify-end">
-            <Button label="Reserve" tooltip={ACTION_HELP['Reserve']} onClick={() => run((d, r) => reserveManual(d, r, soId, soLineId.value, lotId.value, qty.value, reason.value))} />
-          </div>
+      <Block title="Manual batch selection">
+        {alert()}
+        <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <SelectField
+            label="SO line"
+            value={soLineId.value || undefined}
+            onChange={(v) => {
+              soLineId.value = v ?? '';
+              lotId.value = '';
+            }}
+            options={so.lines.map((l) => ({ value: l.id, label: ig(l.itemId, l.gradeId), description: `${kg(soLineStats(db, l).toReserveKg)} to reserve` }))}
+          />
+          <SelectField
+            label="Lot"
+            value={lotId.value || undefined}
+            onChange={(v) => (lotId.value = v ?? '')}
+            placeholder={lots.length ? undefined : 'No lot with stock to promise'}
+            options={lots.map((l) => ({ value: l.id, label: l.code, description: `Received ${l.receivedDate} · ATP ${kg(lotAtp(db, l.id))}` }))}
+          />
+          <NumberField label="Quantity" labelTooltip={FIELD_HELP['Quantity']} units="kg" min={0} step={0.001} value={qty.value} onChange={(v) => (qty.value = v)} />
+          <TextField label="Reason" description="Required when picking a batch by hand" value={reason.value} onChange={(v) => (reason.value = v)} />
         </div>
-      </section>
+        <div class="flex items-center justify-end">
+          <Button label="Reserve" tooltip={ACTION_HELP['Reserve']} onClick={() => run((d, r) => reserveManual(d, r, soId, soLineId.value, lotId.value, qty.value, reason.value))} />
+        </div>
+      </Block>
     );
   };
 });
@@ -224,6 +222,13 @@ export const SoDetail = defineComponent(() => {
         subtitle={party(so.customerId)}
         actions={
           <>
+            {(['Draft', 'Submitted'].includes(so.status) || open) && canApprove && (
+              <Button
+                label={status === 'Partially Dispatched' ? 'Close balance' : 'Cancel SO'}
+                onClick={() => reason.ask(status === 'Partially Dispatched' ? 'Close the undispatched balance' : 'Cancel this SO', (why) => run((d, r) => cancelOrCloseSo(d, r, so.id, why)))}
+                theme="red"
+              />
+            )}
             {so.status === 'Draft' && canCreate && (
               <>
                 <Button label="Edit" tooltip={ACTION_HELP['Edit']} route={`/sales/${so.id}/edit`} />
@@ -238,13 +243,6 @@ export const SoDetail = defineComponent(() => {
               </>
             )}
             {open && canReserve && <Button label="Reserve stock (FIFO)" tooltip={ACTION_HELP['Reserve stock (FIFO)']} onClick={() => run((d, r) => reserveSoFifo(d, r, so.id))} />}
-            {(['Draft', 'Submitted'].includes(so.status) || open) && canApprove && (
-              <Button
-                label={status === 'Partially Dispatched' ? 'Close balance' : 'Cancel SO'}
-                onClick={() => reason.ask(status === 'Partially Dispatched' ? 'Close the undispatched balance' : 'Cancel this SO', (why) => run((d, r) => cancelOrCloseSo(d, r, so.id, why)))}
-                variant="ghost"
-              />
-            )}
             <CreateMenu options={open && canDispatch && reservations.some((r) => r.status === 'active') ? [{ label: 'Dispatch', route: `/dispatch/new?so=${so.id}` }] : []} />
           </>
         }>
@@ -377,17 +375,19 @@ export const DispatchNew = defineComponent(() => {
         subtitle={`For ${so.number}`}
         actions={
           <>
-            <Button label="Cancel" tooltip={ACTION_HELP['Cancel']} onClick={() => router.back()} variant="ghost" />
+            <Button label="Cancel" tooltip={ACTION_HELP['Cancel']} onClick={() => router.back()} />
             <Button label="Create draft dispatch" tooltip={ACTION_HELP['Create draft dispatch']} onClick={save} variant="solid" />
           </>
         }>
         {alert()}
-        <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <DateField label="Date" value={date.value} onChange={(v) => (date.value = v)} />
-          <TextField label="Vehicle number" labelTooltip={FIELD_HELP['Vehicle number']} isRequired value={vehicle.value} onChange={(v) => (vehicle.value = v)} />
-          <TextField label="Transporter" isOptional value={transporter.value} onChange={(v) => (transporter.value = v)} />
-          <TextField label="E-way bill no." labelTooltip={FIELD_HELP['E-way bill no.']} isOptional value={ewayNo.value} onChange={(v) => (ewayNo.value = v)} />
-        </div>
+        <OnCard padding="p-4">
+          <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <DateField label="Date" value={date.value} onChange={(v) => (date.value = v)} />
+            <TextField label="Vehicle number" labelTooltip={FIELD_HELP['Vehicle number']} isRequired value={vehicle.value} onChange={(v) => (vehicle.value = v)} />
+            <TextField label="Transporter" isOptional value={transporter.value} onChange={(v) => (transporter.value = v)} />
+            <TextField label="E-way bill no." labelTooltip={FIELD_HELP['E-way bill no.']} isOptional value={ewayNo.value} onChange={(v) => (ewayNo.value = v)} />
+          </div>
+        </OnCard>
         <Block title="Packed quantities">
           <DataTable
             columns={['Item / grade', 'Lot', 'Reserved', 'Dispatch kg', 'Packages']}
@@ -438,7 +438,7 @@ export const DispatchDetail = defineComponent(() => {
           <>
             {d.status === 'Draft' && canPost && (
               <>
-                <Button label="Cancel dispatch" tooltip={ACTION_HELP['Cancel dispatch']} onClick={() => run((x, r) => setDispatchStatus(x, r, d.id, 'Cancelled'))} variant="ghost" />
+                <Button label="Cancel dispatch" tooltip={ACTION_HELP['Cancel dispatch']} onClick={() => run((x, r) => setDispatchStatus(x, r, d.id, 'Cancelled'))} theme="red" />
                 <Button label="Post dispatch" tooltip={ACTION_HELP['Post dispatch']} onClick={() => run((x, r) => postDispatch(x, r, d.id))} variant="solid" />
               </>
             )}

@@ -10,7 +10,7 @@ import { ACTION_HELP, COLUMN_HELP } from '../help';
 import { useRole } from './state';
 import { Button } from './button';
 import { DownloadButton } from './download';
-import { kg } from './format';
+import { isAmount, kg } from './format';
 import { NumberField, TextField } from './fields';
 import { TopControls } from './topbar';
 
@@ -32,16 +32,16 @@ export const Page = defineComponent((props: { title: string; subtitle?: VNodeChi
         <PageHeader>
           <div class="flex w-full items-start gap-3 py-2">
             <div class="flex min-h-7 min-w-0 flex-1 flex-wrap items-center justify-between gap-x-4 gap-y-2">
-              <div class="flex min-w-0 items-center gap-2 text-lg">
+              <div class="flex min-w-0 items-center gap-2 text-base">
                 {parent && (
                   // On a phone the name becomes an arrow, so the document number still fits.
-                  <RouterLink to={parent[0]} aria-label={parent[1]} class="flex shrink-0 items-center text-ink-gray-5 hover:text-ink-gray-8">
+                  <RouterLink to={parent[0]} aria-label={parent[1]} class="flex shrink-0 items-center rounded-3 text-ink-gray-6 hover:text-ink-gray-9">
                     <span class="lucide-arrow-left size-4 sm:hidden" aria-hidden="true" />
                     <span class="hidden sm:inline">{parent[1]}</span>
                   </RouterLink>
                 )}
                 {parent && <span class="hidden text-ink-gray-4 sm:inline" aria-hidden="true">/</span>}
-                <h1 class="min-w-0 font-medium text-ink-gray-9 sm:truncate">{props.title}</h1>
+                <h1 class="min-w-0 text-xl font-semibold text-ink-gray-9 sm:truncate">{props.title}</h1>
                 {props.status && <StatusLabel status={props.status} />}
               </div>
               {props.actions && <div class="flex flex-wrap items-center gap-2">{props.actions}</div>}
@@ -98,11 +98,11 @@ export const OnCard = defineComponent((props: { padding: string }, { slots }) =>
 
 export const Facts = defineComponent((props: { items: [string, VNodeChild][] }) => () => (
   <OnCard padding="p-4">
-    <dl class="grid gap-x-6 gap-y-3 sm:grid-cols-2 xl:grid-cols-3">
+    <dl class={['grid gap-x-6 gap-y-3 sm:grid-cols-2', props.items.length === 4 ? 'xl:grid-cols-4' : 'xl:grid-cols-3']}>
       {props.items.map(([label, value]) => (
         <div key={label} class="flex min-w-0 flex-col gap-1">
           <dt class="text-sm text-ink-gray-5">{label}</dt>
-          <dd class="break-words text-ink-gray-9">{value}</dd>
+          <dd class="break-words tabular-nums text-ink-gray-9">{value}</dd>
         </div>
       ))}
     </dl>
@@ -145,6 +145,7 @@ function read(c: VNodeChild, statuses: string[] = []): { text: string; statuses:
  * A plain table rather than frappe-ui's List, whose rows can't size their columns to the content.
  */
 export const DataTable = defineComponent((props: { columns: string[]; rows: { key: string; cells: VNodeChild[] }[]; empty?: string; emptyHint?: string; hasSearch?: boolean; downloadName?: string; dateColumn?: string }) => {
+  const isOnCard = inject(InCard, false);
   const isLatestFirst = shallowRef(true);
   const query = shallowRef('');
   const status = shallowRef('');
@@ -160,6 +161,17 @@ export const DataTable = defineComponent((props: { columns: string[]; rows: { ke
     const dateAt = props.dateColumn ? columns.indexOf(props.dateColumn) : -1;
     const rows = dateAt < 0 ? found : byDate(found, (r) => String(r.cells[dateAt]), isLatestFirst.value);
     const canOrder = dateAt >= 0 && props.rows.length > 1;
+    // A column of amounts lines up on the right, blanks and dashes aside. Judged on every row, so filtering doesn't move it.
+    const isAmounts = columns.map((_, i) => {
+      const texts = props.rows.map((r) => read(r.cells[i]).text.trim()).filter((t) => t && t !== '—');
+      return texts.length > 0 && texts.every(isAmount);
+    });
+    // A column still empty in every row (an ageing bucket) lines up with the amounts beside it.
+    const isEmpty = columns.map((_, i) => props.rows.every((r) => r.cells[i] === '' || r.cells[i] === '—'));
+    for (let i = 1; i < columns.length; i++) if (isEmpty[i] && isAmounts[i - 1]) isAmounts[i] = true;
+    for (let i = columns.length - 2; i >= 0; i--) if (isEmpty[i] && isAmounts[i + 1]) isAmounts[i] = true;
+    // Wide tables get alternating rows to follow across; narrow ones a line between rows.
+    const isWide = columns.length > 5;
     return (
       <>
         {(props.hasSearch || props.downloadName || canOrder) && props.rows.length > 0 && (
@@ -189,25 +201,25 @@ export const DataTable = defineComponent((props: { columns: string[]; rows: { ke
             )}
           </div>
         )}
-        <OnCard padding="overflow-hidden px-2">
+        <OnCard padding="overflow-hidden">
           <div class="overflow-x-auto">
-            <table class="w-full text-base text-ink-gray-8">
+            <table class={['w-full text-base text-ink-gray-8', !isOnCard && '[&_:is(td,th):first-child]:pl-4 [&_:is(td,th):last-child]:pr-4']}>
               <thead>
                 <tr class="border-b border-outline-gray-2">
                   {columns.map((c, i) => (
-                    <th key={i} scope="col" class="whitespace-nowrap px-2 py-2.5 text-left text-sm font-normal text-ink-gray-5">
+                    <th key={i} scope="col" class={['whitespace-nowrap px-2 py-2 text-xs font-semibold text-ink-gray-5', isAmounts[i] ? 'text-right' : 'text-left']}>
                       {COLUMN_HELP[c] ? <Tooltip text={COLUMN_HELP[c]}><span class="cursor-help">{c}</span></Tooltip> : c}
                     </th>
                   ))}
                 </tr>
               </thead>
-              <tbody class="divide-y divide-outline-gray-1">
+              <tbody class={isWide ? '[&>tr:nth-child(even)]:bg-surface-gray-1' : 'divide-y divide-outline-gray-1'}>
                 {rows.length === 0 ? (
                   <tr><td colspan={columns.length}>{isFiltered ? <EmptyState title="No matches" description="Try other words or another status." /> : <EmptyState title={empty} description={emptyHint} />}</td></tr>
                 ) : (
                   rows.map((r) => (
-                    <tr key={r.key} class="hover:bg-surface-gray-1">
-                      {r.cells.map((c, i) => <td key={i} class={['px-2 py-2', keepWhole(c) && 'whitespace-nowrap']}>{c}</td>)}
+                    <tr key={r.key} class="hover:!bg-surface-gray-3">
+                      {r.cells.map((c, i) => <td key={i} class={['px-2 py-2', keepWhole(c) && 'whitespace-nowrap', isAmounts[i] && 'text-right tabular-nums']}>{c}</td>)}
                     </tr>
                   ))
                 )}
@@ -256,9 +268,9 @@ export const docLink = (route: string, label: string) => (
   </a>
 );
 
-/** What a document can lead to next, as one Create menu; nothing when there is nothing to create. */
-export const CreateMenu = defineComponent((props: { options: { label: string; route?: string; onClick?: () => void }[] }) => () =>
-  props.options.length ? <Dropdown align="end" options={props.options} button={{ label: 'Create', iconRight: 'lucide-chevron-down', variant: 'solid' }} /> : null,
+/** What a document can lead to next, as one Create menu; nothing when there is nothing to create. isSecondary when another button is the likelier next step. */
+export const CreateMenu = defineComponent((props: { options: { label: string; route?: string; onClick?: () => void }[]; isSecondary?: boolean }) => () =>
+  props.options.length ? <Dropdown align="end" options={props.options} button={{ label: 'Create', iconRight: 'lucide-chevron-down', variant: props.isSecondary ? 'subtle' : 'solid' }} /> : null,
 );
 
 export type Connection = { label: string; route: string; status?: string };
@@ -296,7 +308,7 @@ export const EditDialog = defineComponent((props: { title: string; isOpen: boole
       default: () => <div class="flex flex-col gap-4">{props.alert}{slots.default?.()}</div>,
       actions: () => (
         <div class="flex justify-end gap-2">
-          <Button label="Cancel" tooltip={ACTION_HELP['Cancel']} variant="ghost" onClick={props.onClose} />
+          <Button label="Cancel" tooltip={ACTION_HELP['Cancel']} onClick={props.onClose} />
           <Button label="Save" tooltip={ACTION_HELP['Save']} variant="solid" onClick={props.onSave} />
         </div>
       ),
@@ -326,7 +338,7 @@ export function useReasonDialog() {
         ),
         actions: () => (
           <div class="flex justify-end gap-2">
-            <Button label="Cancel" tooltip={ACTION_HELP['Cancel']} variant="ghost" onClick={close} />
+            <Button label="Cancel" tooltip={ACTION_HELP['Cancel']} onClick={close} />
             <Button label="Confirm" tooltip={ACTION_HELP['Confirm']} variant="solid" disabled={!reason.value.trim()} onClick={() => { req.value?.onSubmit(reason.value, qty.value); close(); }} />
           </div>
         ),

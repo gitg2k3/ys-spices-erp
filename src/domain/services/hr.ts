@@ -96,6 +96,18 @@ const LONGEST_DAY_H = 16;
 /** Never logged out: nobody works this long, so a log out now would record the wrong time. It stays flagged, with no hours, until a manager corrects it. */
 export const isForgotten = (a: Attendance, now = new Date().toISOString()) => !a.logoutAt && Date.parse(now) - Date.parse(a.loginAt) > LONGEST_DAY_H * 3600e3;
 
+const LOGOUT_GRACE_MIN = 30;
+
+/** Log ins still without a log out 30 minutes after the shift ended, or after the log in when that came later. */
+export const overdueLogouts = (db: Db, now = new Date().toISOString()) =>
+  db.attendance.filter((a) => {
+    if (a.logoutAt) return false;
+    if (isForgotten(a, now)) return true;
+    const emp = db.employees.find((e) => e.id === a.employeeId);
+    const shift = emp && shiftOn(db, emp, a.date);
+    return !!shift && Date.parse(now) >= Math.max(shiftTimes(shift, a.date).end, Date.parse(a.loginAt)) + LOGOUT_GRACE_MIN * 60000;
+  });
+
 /** The log in someone is working on now. */
 export const openEntry = (db: Db, employeeId: string, now = new Date().toISOString()) => db.attendance.find((a) => a.employeeId === employeeId && !a.logoutAt && !isForgotten(a, now));
 

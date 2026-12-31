@@ -1,12 +1,16 @@
-import { defineComponent, watch, watchEffect, type Component, type VNode } from 'vue';
+import { defineComponent, onMounted, onUnmounted, watch, watchEffect, type Component, type VNode } from 'vue';
 import { RouterView, createRouter, createWebHashHistory, useRoute, type RouteRecordRaw } from 'vue-router';
 import { DesktopShell, FrappeUIProvider, shellScrollContainer, useColorScheme } from 'frappe-ui';
 import type { Action } from '../domain/permissions';
+import { transact, useDb } from '../domain/store';
+import { alertMissedLogouts } from '../domain/services/attendance';
+import { overdueLogouts } from '../domain/services/hr';
 import { AppSidebar } from './sidebar';
 import { EmptyState, Page, RequireView, useMe } from './shared';
 import { ErpSignIn } from './signIn';
 import { NotificationsPage } from './notifications';
 import { InvoicePrint } from './invoicePrint';
+import { PaymentPrint } from './paymentPrint';
 import { PoPrint } from './poPrint';
 import { ItemsPage, PartiesPage, SettingsPage } from './masters';
 import { CodeListPage, MastersHub, RolesPage } from './codes';
@@ -17,7 +21,7 @@ import { TravelPage } from './travel';
 import { FieldScreen, VisitsPage } from './field';
 import { GrnDetail, GrnList, GrnNew, PoDetail, PoForm, PoList, PurchaseInvoiceNew } from './purchase';
 import { DispatchDetail, DispatchList, DispatchNew, SoDetail, SoForm, SoList } from './sales';
-import { InvoiceDetail, InvoiceList, PaymentDetail, PaymentList, PaymentNew } from './finance';
+import { InvoiceDetail, InvoiceList, PaymentDetail, PaymentList, PaymentNew, RefundNew } from './finance';
 import { QuotationDetail, QuotationForm, QuotationList, RfqDetail, RfqForm, RfqList } from './quotes';
 import { ReturnDetail, ReturnList, ReturnNew } from './returns';
 import { PricesPage } from './prices';
@@ -67,6 +71,7 @@ const pages: [path: string, page: Component][] = [
   ['/returns/:id', ReturnDetail],
   ['/payments', PaymentList],
   ['/payments/new/:direction', PaymentNew],
+  ['/payments/refund', RefundNew],
   ['/payments/:id', PaymentDetail],
   ['/reports', ReportsIndex],
   ['/reports/open-pos', OpenPosReport],
@@ -113,6 +118,7 @@ export const router = createRouter({
     // Printed documents and the staff phone screen stand alone, without the menu.
     { path: '/purchase/:id/print', component: PoPrint },
     { path: '/invoices/:id/print', component: InvoicePrint },
+    { path: '/payments/:id/print', component: PaymentPrint },
     { path: '/reports/ledger/:partyId/print', component: StatementPrint },
     { path: '/employees/:id/letter/:kind/print', component: LetterPrint },
     { path: '/field/:tab?', component: FieldScreen, meta: { hasOwnSignIn: true } },
@@ -131,7 +137,18 @@ const Gate = defineComponent(() => {
   };
 });
 
+/** shortcut: runs only while the app is open somewhere; move it to a scheduled job once there is a server. */
+function checkLogouts() {
+  if (overdueLogouts(useDb()).some((a) => !a.logoutAlertAt)) transact((d) => alertMissedLogouts(d));
+}
+
 export const App = defineComponent(() => {
+  let timer = 0;
+  onMounted(() => {
+    timer = window.setInterval(checkLogouts, 60_000);
+    checkLogouts();
+  });
+  onUnmounted(() => clearInterval(timer));
   // First visit follows the device; after that the user's choice is remembered. 'ys-mode' is the choice saved by the older app.
   const earlier = !localStorage.getItem('theme') && localStorage.getItem('ys-mode');
   const { colorScheme, setColorScheme } = useColorScheme();
@@ -140,7 +157,10 @@ export const App = defineComponent(() => {
   const route = useRoute();
   watchEffect(() => {
     void colorScheme.value;
-    if (route.path.endsWith('/print')) document.documentElement.setAttribute('data-theme', 'light');
+    const isPrint = route.path.endsWith('/print');
+    // Switches on the desktop design system in main.css; the phone screen and printed documents keep their own look.
+    document.documentElement.toggleAttribute('data-desktop', !isPrint && !route.meta.hasOwnSignIn);
+    if (isPrint) document.documentElement.setAttribute('data-theme', 'light');
     else setColorScheme(colorScheme.value);
   });
   return () => (

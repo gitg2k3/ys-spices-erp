@@ -170,63 +170,65 @@ export const EmployeesPage = defineComponent(() => {
         <EditDialog title={editing.value?.id ? `Edit ${f?.name}` : 'New employee'} isOpen={editing.value !== null} onClose={() => (editing.value = null)} onSave={save} alert={alert()}>
           {f && (
             <>
-              <TextField
-                label="Employee code"
-                isDisabled
-                description={editing.value?.id ? 'Assigned automatically; it never changes' : 'Assigned automatically when you save'}
-                value={editing.value?.code ?? nextEmployeeCode(db)}
-                onChange={() => {}}
-              />
-              <TextField label="Name" isRequired value={f.name} onChange={(v) => set({ name: v })} />
-              <SelectField
-                label="Designation"
-                hasClear
-                value={f.designationCode ?? null}
-                onChange={(v) => {
-                  const d = activeCodes(db, 'designations').find((x) => x.code === v);
-                  set({ designationCode: v ?? undefined, ...(d ? { isField: !!d.isField, departmentCode: String(d.department) } : {}) });
-                }}
-                options={activeCodes(db, 'designations').map((d) => ({
-                  value: d.code,
-                  label: d.name,
-                  description: `${d.code} · ${findCode(db, 'departments', String(d.department))?.name ?? d.department}`,
-                }))}
-              />
-              <SelectField
-                label="Department"
-                description="Filled in from the designation; change it if needed"
-                hasClear
-                value={f.departmentCode ?? null}
-                onChange={(v) => set({ departmentCode: v ?? undefined })}
-                options={activeCodes(db, 'departments').map((d) => ({ value: d.code, label: d.name, description: d.code }))}
-              />
-              <SelectField
-                label="ERP role"
-                description={canSetRole ? 'What they may do once signed in. A change counts at once' : 'They need one to sign in. Only the Owner can change it'}
-                isDisabled={!canSetRole}
-                value={f.role}
-                onChange={(v) => set({ role: (v as Role) ?? undefined })}
-                options={ROLES.map((r) => ({ value: r, label: roleLabel(db, r), description: db.roles[r].description }))}
-              />
-              <TextField label="Phone" description="10 digits. They sign in with it, so nobody else can have it" value={f.phone} onChange={(v) => set({ phone: v })} />
-              <TextField
-                label="Base city"
-                labelTooltip={FIELD_HELP['Base city']}
-                isOptional
-                description="Where they work from, e.g. Guntur"
-                value={f.baseCity ?? ''}
-                onChange={(v) => set({ baseCity: v })}
-              />
-              <SelectField
-                label="Reports to"
-                labelTooltip={FIELD_HELP['Reports to']}
-                hasClear
-                value={f.reportsTo || null}
-                onChange={(v) => set({ reportsTo: v ?? '' })}
-                options={db.employees
-                  .filter((x) => x.active && x.id !== editing.value?.id)
-                  .map((x) => ({ value: x.id, label: x.name, description: findCode(db, 'designations', x.designationCode)?.name ?? x.designation }))}
-              />
+              <div class="grid gap-4 sm:grid-cols-2">
+                <TextField
+                  label="Employee code"
+                  isDisabled
+                  description={editing.value?.id ? 'Assigned automatically; it never changes' : 'Assigned automatically when you save'}
+                  value={editing.value?.code ?? nextEmployeeCode(db)}
+                  onChange={() => {}}
+                />
+                <TextField label="Name" isRequired value={f.name} onChange={(v) => set({ name: v })} />
+                <SelectField
+                  label="Designation"
+                  hasClear
+                  value={f.designationCode ?? null}
+                  onChange={(v) => {
+                    const d = activeCodes(db, 'designations').find((x) => x.code === v);
+                    set({ designationCode: v ?? undefined, ...(d ? { isField: !!d.isField, departmentCode: String(d.department) } : {}) });
+                  }}
+                  options={activeCodes(db, 'designations').map((d) => ({
+                    value: d.code,
+                    label: d.name,
+                    description: `${d.code} · ${findCode(db, 'departments', String(d.department))?.name ?? d.department}`,
+                  }))}
+                />
+                <SelectField
+                  label="Department"
+                  description="Filled in from the designation; change it if needed"
+                  hasClear
+                  value={f.departmentCode ?? null}
+                  onChange={(v) => set({ departmentCode: v ?? undefined })}
+                  options={activeCodes(db, 'departments').map((d) => ({ value: d.code, label: d.name, description: d.code }))}
+                />
+                <SelectField
+                  label="ERP role"
+                  description={canSetRole ? 'What they may do once signed in. A change counts at once' : 'They need one to sign in. Only the Owner can change it'}
+                  isDisabled={!canSetRole}
+                  value={f.role}
+                  onChange={(v) => set({ role: (v as Role) ?? undefined })}
+                  options={ROLES.map((r) => ({ value: r, label: roleLabel(db, r), description: db.roles[r].description }))}
+                />
+                <TextField label="Phone" description="10 digits. They sign in with it, so nobody else can have it" value={f.phone} onChange={(v) => set({ phone: v })} />
+                <TextField
+                  label="Base city"
+                  labelTooltip={FIELD_HELP['Base city']}
+                  isOptional
+                  description="Where they work from, e.g. Guntur"
+                  value={f.baseCity ?? ''}
+                  onChange={(v) => set({ baseCity: v })}
+                />
+                <SelectField
+                  label="Reports to"
+                  labelTooltip={FIELD_HELP['Reports to']}
+                  hasClear
+                  value={f.reportsTo || null}
+                  onChange={(v) => set({ reportsTo: v ?? '' })}
+                  options={db.employees
+                    .filter((x) => x.active && x.id !== editing.value?.id)
+                    .map((x) => ({ value: x.id, label: x.name, description: findCode(db, 'designations', x.designationCode)?.name ?? x.designation }))}
+                />
+              </div>
               <SelectField
                 label="Shift"
                 labelTooltip={FIELD_HELP['Shift']}
@@ -246,15 +248,17 @@ export const EmployeesPage = defineComponent(() => {
                 />
               )}
               <DateField label="Joined on" value={f.joinedOn ?? ''} onChange={(v) => set({ joinedOn: v })} />
-              <TextField label="Emergency contact" isOptional description="Name of a family member or friend" value={f.emergencyName ?? ''} onChange={(v) => set({ emergencyName: v })} />
-              <TextField
-                label="Emergency phone"
-                labelTooltip={FIELD_HELP['Emergency phone']}
-                isOptional
-                description="10 digits"
-                value={f.emergencyPhone ?? ''}
-                onChange={(v) => set({ emergencyPhone: v })}
-              />
+              <div class="grid gap-4 sm:grid-cols-2">
+                <TextField label="Emergency contact" isOptional description="Name of a family member or friend" value={f.emergencyName ?? ''} onChange={(v) => set({ emergencyName: v })} />
+                <TextField
+                  label="Emergency phone"
+                  labelTooltip={FIELD_HELP['Emergency phone']}
+                  isOptional
+                  description="10 digits"
+                  value={f.emergencyPhone ?? ''}
+                  onChange={(v) => set({ emergencyPhone: v })}
+                />
+              </div>
               <CheckField label="Field employee" description="Works away from the office, logs location and uses only the phone screen, not the ERP" value={f.isField} onChange={(v) => set({ isField: v })} />
               <CheckField label="Active" description="Inactive employees can't log in. When someone leaves, use Record exit on their page instead. Ticking it again takes them back from today" value={f.active} onChange={(v) => set({ active: v })} />
             </>

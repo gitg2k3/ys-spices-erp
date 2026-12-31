@@ -4,8 +4,8 @@ import { useDb } from '../domain/store';
 import { fiscalYear, today } from '../domain/core';
 import type { Party } from '../domain/types';
 import { partyLedger } from '../domain/services/reports';
-import { Button, DataTable, DateField, EmptyState, Facts, Page, SelectField, docLink, inr } from './shared';
-import { Block as DocBlock, DocHeader, End, Head, OfficeAddress, PrintPage, dash, longDate } from './printDoc';
+import { Button, DataTable, DateField, EmptyState, Facts, Page, SelectField, docLink, inr, partyLabel } from './shared';
+import { DocHeader, End, Head, OfficeAddress, PartyAddress, PrintPage, longDate } from './printDoc';
 import { ACTION_HELP } from './help';
 
 /** The dates are kept in the address, so the printed statement and a shared link show the same period. */
@@ -39,7 +39,7 @@ export const LedgerReport = defineComponent(() => {
             hasSearch
             value={partyId}
             onChange={(v) => go(v ?? undefined, period)}
-            options={db.parties.map((p) => ({ value: p.id, label: p.name, description: p.kind === 'customer' ? 'Customer' : 'Supplier' }))}
+            options={db.parties.map((p) => ({ value: p.id, label: partyLabel(p), description: p.kind === 'customer' ? 'Customer' : 'Supplier' }))}
           />
           <DateField label="From" value={period.from} onChange={(v) => go(partyId, { ...period, from: v })} />
           <DateField label="To" value={period.to} onChange={(v) => go(partyId, { ...period, to: v })} />
@@ -80,12 +80,7 @@ export const StatementPrint = defineComponent(() => () => {
       <DocHeader title="STATEMENT OF ACCOUNT" date={to} />
       <div class="grid grid-cols-2 gap-8">
         <OfficeAddress c={db.company} />
-        <DocBlock title="To :">
-          <span class="font-semibold">{p.name}</span>
-          <span>{dash(p.address)}</span>
-          <span>{[p.city, p.state, p.pincode].filter(Boolean).join(', ')}</span>
-          <span>GSTIN {dash(p.gstin)}</span>
-        </DocBlock>
+        <PartyAddress p={p} />
       </div>
       <div class="flex flex-col gap-0.5">
         <span class="font-semibold">{balanceText(p, ledger.closing)} :</span>

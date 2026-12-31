@@ -6,7 +6,7 @@ import { roleLabel } from '../domain/permissions';
 import { lineTaxable } from '../domain/core';
 import { poTotals } from '../domain/services/procurement';
 import { inr, kg, EmptyState } from './shared';
-import { Block, DocHeader, End, Head, OfficeAddress, PrintPage, TermsGrid, Total, dash } from './printDoc';
+import { Block, DocHeader, End, Head, OfficeAddress, PartyAddress, PrintPage, TermsGrid, Total, dash } from './printDoc';
 
 /** The purchase order as a document, laid out like "Purchase Order template - Doc.pdf". Print or save as PDF from the browser. */
 export const PoPrint = defineComponent(() => () => {
@@ -33,14 +33,7 @@ export const PoPrint = defineComponent(() => () => {
 
       <div class="grid gap-8 grid-cols-1 sm:grid-cols-2">
         <OfficeAddress c={c} />
-        <Block title="To :">
-          <span class="font-semibold">{v.name}</span>
-          {v.contactName && <span>Attn: {v.contactName}</span>}
-          <span>{dash(v.address)}</span>
-          <span>{[v.city, v.state, v.pincode].filter(Boolean).join(', ')}</span>
-          <span>{dash(v.phone)}</span>
-          <span>GSTIN {dash(v.gstin)}</span>
-        </Block>
+        <PartyAddress p={v} />
       </div>
 
       <div class="grid gap-8 grid-cols-1 sm:grid-cols-2">

@@ -1,6 +1,7 @@
 import { codeList, seedCodes } from './codes';
 import { ROLES, defaultPermissions, defaultRoles } from './permissions';
 import { nextEmployeeCode } from './services/hr';
+import { nextPartyCode } from './services/masters';
 import type { Role, Announcement, Attendance, Company, Db, Employee, HrRequest, Visit, Grade, Item, ItemPrice, Party, PoShipping, TradeTerms } from './types';
 import { addDays, today } from './core';
 import { defaultShipping, savePo, sendPo, submitPo } from './services/procurement';
@@ -230,6 +231,7 @@ export function backfillMasters(db: Db) {
     db.permissions.accounts.push('party.approve');
   }
   for (const i of db.items) i.gstCode ??= db.codes.gst.find((g) => g.rate === i.gstPct)?.code;
+  fillPartyCodes(db);
   for (const p of db.parties) p.approval ??= 'Approved'; // parties in use before onboarding approval existed
   for (const p of db.parties) p.paymentTerm ??= db.codes.paymentTerms.find((t) => t.days === p.termsDays && !t.advancePct)?.code;
 }
@@ -257,7 +259,7 @@ export function backfillDummies(db: Db) {
   }
 }
 
-const party = (id: string, kind: Party['kind'], name: string, gstin: string, state: string, city: string, creditLimit: number, termsDays: number): Party => ({ id, kind, name, gstin, state, city, creditLimit, termsDays, paymentTerm: `NET${termsDays}`, active: true, approval: 'Approved', ...CONTACTS[id] });
+const party = (id: string, kind: Party['kind'], name: string, gstin: string, state: string, city: string, creditLimit: number, termsDays: number): Party => ({ id, code: '', kind, name, gstin, state, city, creditLimit, termsDays, paymentTerm: `NET${termsDays}`, active: true, approval: 'Approved', ...CONTACTS[id] });
 
 const moisture = { name: 'Moisture %', max: 11 };
 const foreign = { name: 'Foreign matter %', max: 1 };
@@ -278,8 +280,13 @@ const GRADES: Grade[] = [
   { id: 'grd-eu', itemId: 'itm-cumin', code: 'WHOLE', name: 'Whole' },
 ];
 
+/** Gives every supplier and customer without a code the next one. */
+function fillPartyCodes(db: Db) {
+  for (const p of db.parties) p.code ||= nextPartyCode(db, p.kind);
+}
+
 export function emptyDb(): Db {
-  return {
+  const db: Db = {
     company: {
       name: 'YS Spices', branchCode: 'HYD', state: 'Telangana', gstin: '36AAACY1234B1Z7', warehouse: 'Hyderabad Main Godown',
       ...COMPANY_CONTACT,
@@ -325,6 +332,8 @@ export function emptyDb(): Db {
     announcements: demoAnnouncements(),
     seq: {},
   };
+  fillPartyCodes(db);
+  return db;
 }
 
 /** Masters plus a few documents at different stages, all created through the services. */

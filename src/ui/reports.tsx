@@ -53,9 +53,9 @@ export const InventoryPage = defineComponent(() => {
                 inr(r.lot.costPerKg),
                 inr(r.value),
                 canQc && r.hold > 0 ? (
-                  <div class="flex gap-1 items-center">
+                  <div class="flex items-center gap-2">
                     <Button label="Release" tooltip={ACTION_HELP['Release']} onClick={() => decide(r.lot.id, r.lot.code, r.hold, 'release')} />
-                    <Button label="Reject" tooltip={ACTION_HELP['Reject hold']} onClick={() => decide(r.lot.id, r.lot.code, r.hold, 'reject')} variant="ghost" />
+                    <Button label="Reject" tooltip={ACTION_HELP['Reject hold']} onClick={() => decide(r.lot.id, r.lot.code, r.hold, 'reject')} variant="ghost" theme="red" />
                   </div>
                 ) : null,
               ],
@@ -111,7 +111,7 @@ const REPORTS: [string, string, string][] = [
 
 export const ReportsIndex = defineComponent(() => () => (
   <Page title="Reports" width={640}>
-    <OnCard padding="p-2">
+    <OnCard padding="px-3 py-1">
       <ItemList>
         {REPORTS.map(([route, label, description]) => (
           <ItemRow key={route} label={label} description={description} route={route} />
@@ -329,8 +329,8 @@ export const AuditPage = defineComponent(() => () => {
             a.reason ?? '',
             a.before !== undefined || a.after !== undefined ? (
               <details>
-                <summary class="cursor-pointer">Before / after</summary>
-                <pre class="mt-1 max-w-xl overflow-x-auto rounded-4 bg-surface-gray-1 p-2 text-xs">{JSON.stringify({ before: a.before, after: a.after }, null, 2)}</pre>
+                <summary class="cursor-pointer py-0.5">Before / after</summary>
+                <pre class="mt-1 max-w-xl overflow-x-auto rounded-4 bg-surface-gray-3 p-2 text-xs">{JSON.stringify({ before: a.before, after: a.after }, null, 2)}</pre>
               </details>
             ) : null,
           ],

@@ -1,8 +1,8 @@
 import type { Attendance, CodeEntry, Db, Employee, HrRequest, Role, WorkType } from '../types';
 import { actor, assertCan, assertDecider, assertFor, rolesWith } from '../permissions';
 import { findCode } from '../codes';
-import { addDays, audit, check, find, localDate, notify, sum, uid } from '../core';
-import { checkOnStaff, isForgotten, isOnStaff, shiftOn, shiftTimes, workTypeOf, workedMinutes } from './hr';
+import { addDays, audit, check, find, localDate, notify, notifyPerson, sum, uid } from '../core';
+import { checkOnStaff, isForgotten, isOnStaff, overdueLogouts, shiftOn, shiftTimes, timeOf, workTypeOf, workedMinutes } from './hr';
 
 // shortcut: one limit for everyone; move it to the Shifts master when shifts need their own.
 const LEAST_WORK_MIN = 30;
@@ -161,6 +161,9 @@ export function submitRequest(db: Db, role: Role, me: string, input: RequestInpu
   return r;
 }
 
+const tellAboutLeave = (db: Db, role: Role, r: HrRequest, what: string, note = '') =>
+  notifyPerson(db, role, r.employeeId, `Your leave was ${what}: ${requestText(db, r)}, ${requestDates(r)}${note.trim() ? `. ${note.trim()}` : ''}`, '/attendance');
+
 export function decideRequest(db: Db, role: Role, me: string, id: string, isApproved: boolean, note = '') {
   assertCan(db, role, 'hr.manage');
   const r = find(db.requests, id, 'Request');
@@ -172,6 +175,7 @@ export function decideRequest(db: Db, role: Role, me: string, id: string, isAppr
   r.decidedBy = actor(role, me);
   if (note.trim()) r.decisionNote = note.trim();
   audit(db, role, 'request', id, isApproved ? 'approve' : 'reject', 'Pending approval', r.status, note.trim() || undefined);
+  tellAboutLeave(db, role, r, r.status.toLowerCase(), note);
 }
 
 /** Withdraws a request that is waiting; taking back an approved one is a manager's decision. */
@@ -181,5 +185,17 @@ export function cancelRequest(db: Db, role: Role, me: string, id: string) {
   if (r.status === 'Approved') assertCan(db, role, 'hr.manage');
   else assertFor(db, role, me, r.employeeId);
   audit(db, role, 'request', id, 'cancel', r.status, 'Cancelled');
+  if (r.status === 'Approved' && me !== r.employeeId) tellAboutLeave(db, role, r, 'taken back');
   r.status = 'Cancelled';
+}
+
+/** Tells HR and the Owner, once for each log in, who has not logged out after their shift. */
+export function alertMissedLogouts(db: Db, now = new Date().toISOString()) {
+  for (const a of overdueLogouts(db, now)) {
+    if (a.logoutAlertAt) continue;
+    const emp = find(db.employees, a.employeeId, 'Employee');
+    const end = shiftOn(db, emp, a.date)?.end;
+    a.logoutAlertAt = now;
+    notify(db, emp.role ?? 'auditor', ['owner', ...rolesWith(db, 'hr.manage')], `${emp.name} has not logged out. Logged in at ${timeOf(a.loginAt)} on ${localDate(a.loginAt)}${end ? `, shift ended at ${end}` : ''}`, '/team');
+  }
 }

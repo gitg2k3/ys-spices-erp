@@ -2,6 +2,8 @@ import type { TradeTerms } from '../../domain/types';
 
 export const inr = (n: number) => (n < 0 ? '-₹' : '₹') + Math.abs(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export const kg = (n: number) => n.toLocaleString('en-IN', { maximumFractionDigits: 3 }) + ' kg';
+/** Whether a table cell holds an amount, so its column lines up on the right. Phone numbers, PIN and HSN codes and dates are names, not amounts. */
+export const isAmount = (text: string) => /^(-?₹?(0|\d{1,3}(,\d{2,3})+|[1-9]\d{0,4})(\.\d+)?( ?(kg|%))?|\d+ h \d{2} m)$/.test(text.trim());
 /** "CFR (C&F) Hyderabad" */
 export const incotermText = (s: TradeTerms) => [s.incoterm === 'CFR' ? 'CFR (C&F)' : s.incoterm, s.fob].filter(Boolean).join(' ');
 /** "Bag 90 × 60 × 15 cm, 50 kg each" */

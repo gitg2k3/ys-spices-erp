@@ -57,8 +57,8 @@ export const ImportButton = defineComponent((props: { kind: ImportKind }) => {
       <>
         <Button label="Upload" iconLeft="lucide-upload" tooltip={spec.hint} onClick={open} />
         <EditDialog title={spec.title} isOpen={isOpen.value} onClose={() => (isOpen.value = false)} onSave={save} alert={alert()}>
-          <p class="text-ink-gray-6">{spec.hint}</p>
-          <p class="text-ink-gray-6">
+          <p class="text-p-base text-ink-gray-6">{spec.hint}</p>
+          <p class="text-p-base text-ink-gray-6">
             Columns: {spec.columns.map(([name, , isRequired]) => (isRequired ? `${name}*` : name)).join(', ')}. Those with * are required. In Excel, save the sheet as “CSV UTF-8”.
           </p>
           <div>
@@ -66,7 +66,7 @@ export const ImportButton = defineComponent((props: { kind: ImportKind }) => {
           </div>
           <label class="flex flex-col gap-1.5 text-sm text-ink-gray-6">
             File to upload
-            <input type="file" accept=".csv,text/csv" class="text-base text-ink-gray-8" onChange={pick} />
+            <input type="file" accept=".csv,text/csv" class="text-base text-ink-gray-8 file:mr-2 file:h-7 file:cursor-pointer file:rounded-4 file:border-0 file:bg-surface-gray-3 file:px-2 file:text-base file:text-ink-gray-8" onChange={pick} />
           </label>
           {fileError.value && <p role="alert" class="text-ink-red-7">{fileError.value}</p>}
           {count !== undefined && <p role="status">{count} row{count === 1 ? '' : 's'} found. Save adds them all, or none if one is wrong.</p>}

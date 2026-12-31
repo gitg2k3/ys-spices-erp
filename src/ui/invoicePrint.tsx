@@ -3,7 +3,7 @@ import { useRoute } from 'vue-router';
 import { useDb } from '../domain/store';
 import { invoiceOutstanding, invoicePaid, invoiceReturned, invoiceStatus } from '../domain/services/finance';
 import { inr, kg, EmptyState } from './shared';
-import { Block, DocHeader, End, Head, OfficeAddress, PrintPage, TermsGrid, Total, dash, longDate } from './printDoc';
+import { Block, DocHeader, End, Head, OfficeAddress, PartyAddress, PrintPage, Signatory, TermsGrid, Total, dash, longDate } from './printDoc';
 
 /** The sales invoice as a document, in the same style as the printed PO. Print or save as PDF from the browser. */
 export const InvoicePrint = defineComponent(() => () => {
@@ -25,14 +25,7 @@ export const InvoicePrint = defineComponent(() => () => {
 
       <div class="grid gap-8 grid-cols-1 sm:grid-cols-2">
         <OfficeAddress c={c} />
-        <Block title="To :">
-          <span class="font-semibold">{cust.name}</span>
-          {cust.contactName && <span>Attn: {cust.contactName}</span>}
-          <span>{dash(cust.address)}</span>
-          <span>{[cust.city, cust.state, cust.pincode].filter(Boolean).join(', ')}</span>
-          <span>{dash(cust.phone)}</span>
-          <span>GSTIN {dash(cust.gstin)}</span>
-        </Block>
+        <PartyAddress p={cust} />
       </div>
 
       <div class="grid gap-8 grid-cols-1 sm:grid-cols-2">
@@ -110,11 +103,7 @@ export const InvoicePrint = defineComponent(() => () => {
       </div>
 
       <div class="grid gap-8 grid-cols-1 sm:grid-cols-2">
-        <div class="flex flex-col gap-1 justify-end">
-          <span>For {c.name}</span>
-          <hr class="border-outline-gray-2" />
-          <span class="text-ink-gray-6">Authorised signatory</span>
-        </div>
+        <Signatory c={c} />
         <div class="flex flex-col gap-1.5">
           <Total label="SUBTOTAL" value={inv.taxable} />
           {inv.igst > 0 ? (

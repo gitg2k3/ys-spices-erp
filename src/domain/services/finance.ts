@@ -32,6 +32,10 @@ export function billableKg(db: Db, grn: GoodsReceipt, line: GrnLine) {
   return r3(Math.max(0, acceptedKg + heldOutcome(db, line).released - (invoices.length ? Math.max(acceptedKg, billed) : 0)));
 }
 
+/** A number for a supplier's bill, made from the supplier's code: SUP-004-001, then SUP-004-002. */
+export const autoBillNo = (db: Db, supplierId: string) =>
+  `${find(db.parties, supplierId, 'Supplier').code}-${String(db.invoices.filter((i) => i.kind === 'purchase' && i.partyId === supplierId).length + 1).padStart(3, '0')}`;
+
 /** Supplier invoice against a posted GRN, three-way matched against PO rate and the kg to bill. A second one covers kg released from hold later. */
 export function createPurchaseInvoice(db: Db, role: Role, input: PurchaseInvoiceInput): Invoice {
   assertCan(db, role, 'invoice.purchase');
@@ -40,7 +44,6 @@ export function createPurchaseInvoice(db: Db, role: Role, input: PurchaseInvoice
   const isFirst = !db.invoices.some((i) => i.kind === 'purchase' && i.sourceId === grn.id);
   check(isFirst || grn.lines.some((l) => billableKg(db, grn, l) > 0), `${grn.number} is already invoiced`);
   check(input.lines.some((l) => l.kg > 0), 'Enter the kg invoiced for at least one line');
-  check(input.supplierInvoiceNo.trim(), "Supplier's invoice number is required");
   const po = find(db.pos, grn.poId, 'PO');
   const supplier = find(db.parties, po.supplierId, 'Supplier');
   const issues: string[] = [];
@@ -62,7 +65,7 @@ export function createPurchaseInvoice(db: Db, role: Role, input: PurchaseInvoice
     partyId: supplier.id,
     sourceId: grn.id,
     sourceNo: grn.number,
-    supplierInvoiceNo: input.supplierInvoiceNo.trim(),
+    supplierInvoiceNo: input.supplierInvoiceNo.trim() || autoBillNo(db, supplier.id),
     date: input.date,
     dueDate: addDays(input.date, supplier.termsDays),
     lines,
@@ -130,7 +133,11 @@ export function invoiceStatus(db: Db, inv: Invoice, asOf = today()) {
   return paid > 0 ? 'Partially Paid' : 'Posted';
 }
 
-export const paymentUnallocated = (p: Payment) => r2(p.amount - sum(p.allocations.map((a) => a.amount)));
+/** What a returned, already paid invoice owes back to the customer. */
+export const refundable = (db: Db, inv: Invoice) => (inv.kind === 'sales' ? Math.max(0, r2(-invoiceOutstanding(db, inv))) : 0);
+
+export const paymentType = (p: Payment) => (p.isRefund ? 'Refund' : p.direction === 'in' ? 'Receipt' : 'Payment');
+export const paymentUnallocated = (p: Payment) => (p.isRefund ? 0 : r2(p.amount - sum(p.allocations.map((a) => a.amount))));
 
 export interface PaymentInput {
   direction: 'in' | 'out';
@@ -142,13 +149,17 @@ export interface PaymentInput {
   allocations: { invoiceId: string; amount: number }[];
 }
 
+function checkMethod(db: Db, name: string, reference: string) {
+  const method = (db.codes?.methods ?? []).find((m) => m.name === name);
+  check(!method?.needsReference || reference.trim(), `${name} needs a reference number`);
+}
+
 export function recordPayment(db: Db, role: Role, input: PaymentInput): Payment {
   assertCan(db, role, 'payment.record');
   const party = find(db.parties, input.partyId, 'Party');
   check(party.kind === (input.direction === 'in' ? 'customer' : 'supplier'), input.direction === 'in' ? 'Receipts come from customers' : 'Payments go to suppliers');
   check(input.amount > 0, 'Amount must be more than 0');
-  const method = (db.codes?.methods ?? []).find((m) => m.name === input.method);
-  check(!method?.needsReference || input.reference.trim(), `${input.method} needs a reference number`);
+  checkMethod(db, input.method, input.reference);
   const p: Payment = {
     id: uid(),
     number: nextNumber(db, input.direction === 'in' ? 'RCPT' : 'PAY', input.date),
@@ -163,6 +174,26 @@ export function recordPayment(db: Db, role: Role, input: PaymentInput): Payment 
   db.payments.push(p);
   audit(db, role, 'payment', p.id, 'post', undefined, { ...p });
   input.allocations.filter((a) => a.amount > 0).forEach((a) => allocatePayment(db, role, p.id, a.invoiceId, a.amount));
+  return p;
+}
+
+/** Pays a customer back the credit a return left on an invoice they had already paid. */
+export function recordRefund(db: Db, role: Role, input: Omit<PaymentInput, 'direction' | 'partyId' | 'allocations'> & { invoiceId: string }): Payment {
+  assertCan(db, role, 'payment.record');
+  const inv = find(db.invoices, input.invoiceId, 'Invoice');
+  const credit = refundable(db, inv);
+  const amount = r2(input.amount);
+  check(credit > 0, `${inv.number} has no credit to refund`);
+  check(amount > 0, 'Amount must be more than 0');
+  check(amount <= credit, `${inv.number} has only ₹${credit} to refund`);
+  check(db.returns.every((n) => n.invoiceId !== inv.id || input.date >= n.date), 'A refund cannot be dated before the return');
+  checkMethod(db, input.method, input.reference);
+  const p: Payment = {
+    id: uid(), number: nextNumber(db, 'RFD', input.date), direction: 'out', isRefund: true, partyId: inv.partyId, date: input.date, amount,
+    method: input.method, reference: input.reference.trim(), allocations: [{ invoiceId: inv.id, amount: -amount }],
+  };
+  db.payments.push(p);
+  audit(db, role, 'payment', p.id, 'post', undefined, { ...p });
   return p;
 }
 

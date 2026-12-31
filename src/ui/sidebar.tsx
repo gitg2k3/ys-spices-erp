@@ -27,7 +27,7 @@ export const AppSidebar = defineComponent(() => {
     const isDark = resolvedColorScheme.value === 'dark';
     const item = (path: string, label: string, icon: string, count: number) => (
       <Tooltip key={path} text={count ? `${NAV_HELP[path]} ${waitingLabel(count)}.` : NAV_HELP[path]} side="right">
-        <SidebarItem label={label} icon={icon} route={path} active={isCurrent(path, route.path)} aria-label={count ? `${label}, ${count} waiting` : undefined}>
+        <SidebarItem label={label} icon={icon} route={path} active={isCurrent(path, route.path)} class={isCurrent(path, route.path) ? 'font-medium [&_[class*=lucide-]]:text-ink-blue-link' : 'text-ink-gray-8'} aria-label={count ? `${label}, ${count} waiting` : undefined}>
           {{ suffix: () => (count ? <span class="me-2 grid h-4 min-w-4 place-content-center rounded-9 bg-surface-red-2 px-1 text-2xs font-medium text-ink-red-7">{count}</span> : null) }}
         </SidebarItem>
       </Tooltip>
@@ -40,9 +40,9 @@ export const AppSidebar = defineComponent(() => {
           localStorage.setItem('ys-nav', v ? 'collapsed' : 'open');
         }}
         class="group border-r border-outline-gray-2">
-        <a href="#/" aria-label="YS Spices dashboard" class="flex h-12 shrink-0 items-center px-4 group-data-[state=collapsed]:px-2.5">
-          <img src={isDark ? logoWhite : logo} alt="" width={96} height={37} class="h-auto w-24 group-data-[state=collapsed]:hidden" />
-          <span class="hidden size-7 place-content-center rounded-5 bg-ys-red text-xs font-bold text-white group-data-[state=collapsed]:grid">YS</span>
+        <a href="#/" aria-label="YS Spices dashboard" class="flex h-12 shrink-0 items-center px-4 group-data-[state=collapsed]:justify-center group-data-[state=collapsed]:px-0">
+          {/* Collapsed, the picture is a little wider than the 48 px rail: only its blank margins run over. */}
+          <img src={isDark ? logoWhite : logo} alt="" width={96} height={37} class="h-auto w-24 max-w-none group-data-[state=collapsed]:w-13" />
         </a>
         <ScrollArea class="min-h-0 flex-1">
           <div class="flex flex-col px-2 pb-2 pt-0.5">

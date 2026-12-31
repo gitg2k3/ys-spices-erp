@@ -3,11 +3,12 @@ import type { Db } from './types';
 import { backfillMasters, emptyDb } from './seed';
 import { findCode } from './codes';
 import { addDays, today } from './core';
-import { completeVisit, correctEntry, distanceM, logIn, logOut, openEntry, removeEntry, saveEmployee, saveVisit, shiftOn } from './services/hr';
+import { completeVisit, correctEntry, distanceM, logIn, logOut, openEntry, overdueLogouts, removeEntry, saveEmployee, saveVisit, shiftOn } from './services/hr';
 import { importRows } from './services/imports';
 import { parseCsv, toCsv } from './csv';
 import { pendingTasks } from './services/tasks';
-import { cancelRequest, dayOf, dayOff, decideRequest, leaveBalance, monthSummary, submitRequest, type RequestInput } from './services/attendance';
+import { inbox } from './services/notifications';
+import { alertMissedLogouts, cancelRequest, dayOf, dayOff, decideRequest, leaveBalance, monthSummary, submitRequest, type RequestInput } from './services/attendance';
 import { dayRoute } from './services/travel';
 import { EXIT_STEPS, JOINING_STEPS, addDocument, decideDocument, employeeStatus, expiringDocuments, finishExit, removeDocument, saveExit, setExitStep, setJoiningStep } from './services/people';
 import { saveCode } from './services/masters';
@@ -30,12 +31,44 @@ function work(db: Db, date: string, from = '09:00', to = '18:00', id = 'emp-ravi
   logIn(db, 'qc', id, guntur, new Date(`${date}T${from}:00+05:30`).toISOString());
   if (to) logOut(db, 'qc', id, guntur, new Date(`${date}T${to}:00+05:30`).toISOString());
 }
+const openOf = (db: Db, id: string) => db.attendance.find((a) => a.employeeId === id && !a.logoutAt)!.id;
 const ask = (db: Db, input: Partial<RequestInput> & Pick<RequestInput, 'from'>) => submitRequest(db, 'qc', input.employeeId ?? 'emp-ravi', { employeeId: 'emp-ravi', to: input.from, leaveType: 'CL', reason: 'Test', ...input });
 const approved = (db: Db, input: Parameters<typeof ask>[1]) => {
   const r = ask(db, input);
   decideRequest(db, o, 'emp-selvi', r.id, true);
   return r;
 };
+
+describe('missed log outs', () => {
+  const at = (t: string) => new Date(`${t}:00+05:30`).toISOString();
+
+  it('HR and the Owner are told once, 30 minutes after the shift', () => {
+    const { db, emp } = clean();
+    work(db, '2026-11-03', '09:00', '');
+    work(db, '2026-11-03', '09:00', '18:00', 'emp-selvi');
+    alertMissedLogouts(db, at('2026-11-03T18:29'));
+    expect(db.notifications).toHaveLength(0);
+    alertMissedLogouts(db, at('2026-11-03T18:30'));
+    alertMissedLogouts(db, at('2026-11-03T18:31'));
+    expect(db.notifications).toHaveLength(1);
+    expect(db.notifications[0]).toMatchObject({ toRoles: ['owner', 'hr'], message: 'Ravi Kumar has not logged out. Logged in at 09:00 on 2026-11-03, shift ended at 18:00', link: '/team' });
+    const waiting = () => pendingTasks(db).filter((t) => t.module === '/team').map((t) => t.label);
+    expect(waiting()).toEqual(['Set the log out of Ravi Kumar for 2026-11-03']);
+    correctEntry(db, 'hr', 'emp-priya', openOf(db, emp.id), { date: '2026-11-03', login: '09:00', logout: '18:00' }, 'Forgot');
+    expect(waiting()).toEqual([]);
+  });
+
+  it('a night shift, and a log in after the shift, get their own 30 minutes', () => {
+    const { db, emp } = clean();
+    emp.shiftCode = 'NGT';
+    work(db, '2026-11-03', '21:00', '');
+    work(db, '2026-11-03', '20:00', '', 'emp-selvi');
+    const overdue = (t: string) => overdueLogouts(db, at(t)).map((a) => a.employeeId);
+    expect(overdue('2026-11-03T20:29')).toEqual([]);
+    expect(overdue('2026-11-04T06:29')).toEqual(['emp-selvi']);
+    expect(overdue('2026-11-04T06:30')).toEqual(['emp-ravi', 'emp-selvi']);
+  });
+});
 
 describe('what a day counts as', () => {
   it('present, half day, absent, offs and holidays', () => {
@@ -107,6 +140,22 @@ describe('leave', () => {
     expect(() => decideRequest(db, o, 'emp-selvi', r.id, false)).toThrow(/reason/);
     decideRequest(db, o, 'emp-selvi', r.id, false, 'Busy day');
     expect(() => decideRequest(db, o, 'emp-selvi', r.id, true)).toThrow(/already rejected/);
+  });
+
+  it('tells only the person whose leave was decided or taken back', () => {
+    const { db } = clean();
+    const mine = () => inbox(db, 'purchase_exec', 'emp-ravi').map((n) => n.message);
+    approved(db, { from: '2026-11-03' });
+    const no = ask(db, { from: '2026-11-04' });
+    decideRequest(db, 'hr', 'emp-priya', no.id, false, 'Stock count that day');
+    cancelRequest(db, 'hr', 'emp-priya', db.requests[0].id);
+    expect(mine()).toEqual([
+      'Your leave was taken back: Casual leave, 1 day, 2026-11-03',
+      'Your leave was rejected: Casual leave, 1 day, 2026-11-04. Stock count that day',
+      'Your leave was approved: Casual leave, 1 day, 2026-11-03',
+    ]);
+    expect(inbox(db, 'purchase_exec', 'emp-selvi')).toEqual([]); // same role
+    expect(inbox(db, o, 'emp-suresh').some((n) => n.message.startsWith('Your leave'))).toBe(false);
   });
 
 });

@@ -1,26 +1,27 @@
 import { defineComponent, shallowRef } from 'vue';
 import { Tooltip } from 'frappe-ui';
 import { useDb } from '../domain/store';
-import { approveParty, rejectParty, saveCompany, saveGrade, saveItem, saveParty, saveSettings, type CompanyContact } from '../domain/services/masters';
+import { approveParty, nextPartyCode, rejectParty, saveCompany, saveGrade, saveItem, saveParty, saveSettings, type CompanyContact } from '../domain/services/masters';
 
 import type { Item, Party, QualityParam } from '../domain/types';
 import { activeCodes, findCode } from '../domain/codes';
 import { Button, Block, DataTable, Facts, Page, StatusLabel, inr, useAction, useCan, useReasonDialog, TextField, NumberField, SelectField, CheckField, TextAreaField , EditDialog } from './shared';
 import { ACTION_HELP, FIELD_HELP } from './help';
 
-const blankParty = (kind: Party['kind']): Omit<Party, 'id'> => ({ kind, name: '', gstin: '', state: '', city: '', creditLimit: 0, termsDays: 30, active: true, approval: 'Pending approval' });
+type PartyForm = Omit<Party, 'id' | 'code'>;
+const blankParty = (kind: Party['kind']): PartyForm => ({ kind, name: '', gstin: '', state: '', city: '', creditLimit: 0, termsDays: 30, active: true, approval: 'Pending approval' });
 
 export const PartiesPage = defineComponent((props: { kind: Party['kind'] }) => {
   const { run, alert } = useAction();
   const reason = useReasonDialog();
-  const editing = shallowRef<{ id?: string; form: Omit<Party, 'id'> } | null>(null);
+  const editing = shallowRef<{ id?: string; form: PartyForm } | null>(null);
   return () => {
     const { kind } = props;
     const db = useDb();
     const canEdit = useCan('master.edit');
     const canApprove = useCan('party.approve');
     const form = editing.value?.form ?? blankParty(kind);
-    const setForm = (patch: Partial<Omit<Party, 'id'>>) => (editing.value = editing.value && { ...editing.value, form: { ...editing.value.form, ...patch } });
+    const setForm = (patch: Partial<PartyForm>) => (editing.value = editing.value && { ...editing.value, form: { ...editing.value.form, ...patch } });
     const save = () => {
       const e = editing.value;
       if (!e || !run((d, role) => saveParty(d, role, e.form, e.id))) return;
@@ -35,12 +36,13 @@ export const PartiesPage = defineComponent((props: { kind: Party['kind'] }) => {
         {alert()}
         <DataTable
           hasSearch
-          columns={['Name', 'GSTIN', 'City', 'State', 'Credit limit', 'Terms', 'Approval', 'Status', '']}
+          columns={['Code', 'Name', 'GSTIN', 'City', 'State', 'Credit limit', 'Terms', 'Approval', 'Status', '']}
           rows={db.parties
             .filter((p) => p.kind === kind)
             .map((p) => ({
               key: p.id,
               cells: [
+                <span class="font-medium">{p.code}</span>,
                 p.name,
                 p.gstin || '—',
                 p.city,
@@ -64,6 +66,7 @@ export const PartiesPage = defineComponent((props: { kind: Party['kind'] }) => {
                         label="Reject"
                         tooltip={`Turn down ${p.name}; it can't be used until it is edited and approved`}
                         onClick={() => reason.ask(`Reject ${p.name}`, (why) => run((d, r) => rejectParty(d, r, p.id, why)))}
+                        theme="red"
                         variant="ghost"
                       />
                     </>
@@ -74,14 +77,19 @@ export const PartiesPage = defineComponent((props: { kind: Party['kind'] }) => {
             }))}
         />
         <EditDialog title={editing.value?.id ? `Edit ${form.name}` : `New ${noun}`} isOpen={editing.value !== null} onClose={() => (editing.value = null)} onSave={save} alert={alert()}>
+          <span class="text-ink-gray-6">Code: {db.parties.find((p) => p.id === editing.value?.id)?.code ?? `${nextPartyCode(db, kind)}, given automatically`}</span>
           <TextField label="Name" isRequired value={form.name} onChange={(v) => setForm({ name: v })} />
-          <TextField label="GSTIN" labelTooltip={FIELD_HELP['GSTIN']} isOptional value={form.gstin} onChange={(v) => setForm({ gstin: v.toUpperCase() })} />
-          <TextField label="Contact person" labelTooltip={FIELD_HELP['Contact person']} isOptional value={form.contactName ?? ''} onChange={(v) => setForm({ contactName: v })} />
+          <div class="grid gap-4 sm:grid-cols-2">
+            <TextField label="GSTIN" labelTooltip={FIELD_HELP['GSTIN']} isOptional value={form.gstin} onChange={(v) => setForm({ gstin: v.toUpperCase() })} />
+            <TextField label="Contact person" labelTooltip={FIELD_HELP['Contact person']} isOptional value={form.contactName ?? ''} onChange={(v) => setForm({ contactName: v })} />
+          </div>
           <TextField label="Address" labelTooltip={FIELD_HELP['Address']} isOptional value={form.address ?? ''} onChange={(v) => setForm({ address: v })} />
-          <TextField label="City" value={form.city} onChange={(v) => setForm({ city: v })} />
-          <TextField label="Pincode" labelTooltip={FIELD_HELP['Pincode']} isOptional value={form.pincode ?? ''} onChange={(v) => setForm({ pincode: v })} />
-          <TextField label="Phone" isOptional value={form.phone ?? ''} onChange={(v) => setForm({ phone: v })} />
-          <TextField label="Email" isOptional value={form.email ?? ''} onChange={(v) => setForm({ email: v })} />
+          <div class="grid gap-4 sm:grid-cols-2">
+            <TextField label="City" value={form.city} onChange={(v) => setForm({ city: v })} />
+            <TextField label="Pincode" labelTooltip={FIELD_HELP['Pincode']} isOptional value={form.pincode ?? ''} onChange={(v) => setForm({ pincode: v })} />
+            <TextField label="Phone" isOptional value={form.phone ?? ''} onChange={(v) => setForm({ phone: v })} />
+            <TextField label="Email" isOptional value={form.email ?? ''} onChange={(v) => setForm({ email: v })} />
+          </div>
           <TextField
             label="State"
             labelTooltip={FIELD_HELP['State']}
@@ -111,7 +119,7 @@ export const PartiesPage = defineComponent((props: { kind: Party['kind'] }) => {
             <NumberField label="Credit days" labelTooltip={FIELD_HELP['Payment terms']} units="days" min={0} isIntegerOnly value={form.termsDays} onChange={(v) => setForm({ termsDays: v })} />
           )}
           <CheckField label="Active" value={form.active} onChange={(v) => setForm({ active: v })} />
-          <span class="text-ink-gray-6">Saving sends this {noun} for approval. It can't be used on orders until it is approved.</span>
+          <span class="text-p-base text-ink-gray-6">Saving sends this {noun} for approval. It can't be used on orders until it is approved.</span>
         </EditDialog>
         {reason.element()}
       </Page>
@@ -202,17 +210,19 @@ export const ItemsPage = defineComponent(() => {
           alert={itemAction.alert()}>
           {editing.value && (
             <>
-              <TextField label="SKU" labelTooltip={FIELD_HELP['SKU']} isRequired value={editing.value.form.sku} onChange={(v) => setForm({ sku: v })} />
-              <TextField label="Name" isRequired value={editing.value.form.name} onChange={(v) => setForm({ name: v })} />
-              <TextField label="HSN" labelTooltip={FIELD_HELP['HSN']} value={editing.value.form.hsn} onChange={(v) => setForm({ hsn: v })} />
-              <SelectField
-                label="GST code"
-                labelTooltip={FIELD_HELP['GST']}
-                value={editing.value.form.gstCode ?? null}
-                hasClear
-                onChange={(v) => setForm({ gstCode: v ?? undefined })}
-                options={activeCodes(db, 'gst').map((g) => ({ value: g.code, label: `${g.code} – ${g.rate}%`, description: g.name }))}
-              />
+              <div class="grid gap-4 sm:grid-cols-2">
+                <TextField label="SKU" labelTooltip={FIELD_HELP['SKU']} isRequired value={editing.value.form.sku} onChange={(v) => setForm({ sku: v })} />
+                <TextField label="Name" isRequired value={editing.value.form.name} onChange={(v) => setForm({ name: v })} />
+                <TextField label="HSN" labelTooltip={FIELD_HELP['HSN']} value={editing.value.form.hsn} onChange={(v) => setForm({ hsn: v })} />
+                <SelectField
+                  label="GST code"
+                  labelTooltip={FIELD_HELP['GST']}
+                  value={editing.value.form.gstCode ?? null}
+                  hasClear
+                  onChange={(v) => setForm({ gstCode: v ?? undefined })}
+                  options={activeCodes(db, 'gst').map((g) => ({ value: g.code, label: `${g.code} – ${g.rate}%`, description: g.name }))}
+                />
+              </div>
               <TextField label="Bag sizes (kg)" labelTooltip={FIELD_HELP['Bag sizes (kg)']} description="Comma separated, e.g. 25, 50" value={editing.value.bags} onChange={(v) => set({ bags: v })} />
               <TextAreaField
                 label="Quality parameters"
@@ -238,8 +248,10 @@ export const ItemsPage = defineComponent(() => {
                 onChange={(v) => setGrade({ itemId: v ?? '' })}
                 options={db.items.map((i) => ({ value: i.id, label: i.name }))}
               />
-              <TextField label="Code" labelTooltip={FIELD_HELP['Code']} isRequired value={grade.value.code} onChange={(v) => setGrade({ code: v })} />
-              <TextField label="Name" isRequired value={grade.value.name} onChange={(v) => setGrade({ name: v })} />
+              <div class="grid gap-4 sm:grid-cols-2">
+                <TextField label="Code" labelTooltip={FIELD_HELP['Code']} isRequired value={grade.value.code} onChange={(v) => setGrade({ code: v })} />
+                <TextField label="Name" isRequired value={grade.value.name} onChange={(v) => setGrade({ name: v })} />
+              </div>
             </>
           )}
         </EditDialog>
@@ -282,13 +294,13 @@ export const SettingsPage = defineComponent(() => {
             )
           }>
           {company.alert()}
-          <div class="flex flex-col gap-4">
-            {field('Address', 'address', FIELD_HELP['Address'])}
+          <div class="grid gap-4 sm:grid-cols-2">
+            <div class="sm:col-span-2">{field('Address', 'address', FIELD_HELP['Address'])}</div>
             {field('City', 'city')}
             {field('Pincode', 'pincode', FIELD_HELP['Pincode'])}
             {field('Phone', 'phone')}
             {field('Email', 'email')}
-            {field('Godown address', 'warehouseAddress', FIELD_HELP['Godown address'])}
+            <div class="sm:col-span-2">{field('Godown address', 'warehouseAddress', FIELD_HELP['Godown address'])}</div>
           </div>
         </Block>
         {/* Each section saves on its own, with its button beside the fields it saves. */}
@@ -296,7 +308,7 @@ export const SettingsPage = defineComponent(() => {
           title="Approval thresholds and tolerances"
           actions={canEdit && <Button label="Save thresholds" tooltip={ACTION_HELP['Save settings']} onClick={() => run((d, role) => saveSettings(d, role, s.value))} />}>
           {alert()}
-          <div class="flex flex-col gap-4">
+          <div class="grid gap-4 sm:grid-cols-2">
             <NumberField
               label="PO approval needed above"
               labelTooltip={FIELD_HELP['PO approval needed above']}

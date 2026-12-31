@@ -6,6 +6,7 @@ import { billableKg, invoiceStatus } from './finance';
 import { quotationStatus } from './quotes';
 import { requestText } from './attendance';
 import { expiringDocuments, isJoining } from './people';
+import { overdueLogouts } from './hr';
 import { today } from '../core';
 
 /** A piece of work waiting on some roles, filed under the sidebar module (nav path) where it is done. */
@@ -90,6 +91,7 @@ export function pendingTasks(db: Db): Task[] {
     if (r.status === 'Pending approval') add('/requests', ['hr.manage'], `Decide on ${name}: ${requestText(db, r)}`, '/requests');
   }
   const name = (id: string) => db.employees.find((e) => e.id === id)?.name;
+  for (const a of overdueLogouts(db)) add('/team', ['hr.manage'], `Set the log out of ${name(a.employeeId)} for ${a.date}`, '/team');
   for (const e of db.employees) if (isJoining(e)) add('/employees', ['hr.manage'], `Finish the joining steps of ${e.name}`, `/employees/${e.id}`);
   for (const x of db.documents) if (x.status === 'Pending approval') add('/employees', ['hr.manage'], `Check the ${x.kind} of ${name(x.employeeId)}`, `/employees/${x.employeeId}`);
   for (const x of expiringDocuments(db)) add('/employees', ['hr.manage'], `${x.kind} of ${name(x.employeeId)} ${x.expiresOn < today() ? 'expired' : 'expires'} on ${x.expiresOn}`, `/employees/${x.employeeId}`);

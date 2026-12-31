@@ -3,7 +3,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { Alert } from 'frappe-ui';
 import { useDb } from '../domain/store';
 import { today } from '../domain/core';
-import { allocatePayment, invoiceOutstanding, invoicePaid, invoiceReturned, invoiceStatus, paymentUnallocated, recordPayment } from '../domain/services/finance';
+import { allocatePayment, invoiceOutstanding, invoicePaid, invoiceReturned, invoiceStatus, paymentType, paymentUnallocated, recordPayment, recordRefund, refundable } from '../domain/services/finance';
 import { returnableKg } from '../domain/services/returns';
 import type { Payment } from '../domain/types';
 import { activeCodes } from '../domain/codes';
@@ -55,6 +55,7 @@ export const InvoiceDetail = defineComponent(() => () => {
   const next = [
     ...(useCan('payment.record') && invoiceOutstanding(db, inv) > 0 ? [{ label: isSales ? 'Customer receipt' : 'Supplier payment', route: `/payments/new/${isSales ? 'in' : 'out'}?invoice=${inv.id}` }] : []),
     ...(useCan('return.create') && inv.lines.some((_, i) => returnableKg(db, inv, i) > 0) ? [{ label: isSales ? 'Customer return (credit note)' : 'Return to supplier (debit note)', route: `/returns/new?invoice=${inv.id}` }] : []),
+    ...(useCan('payment.record') && refundable(db, inv) > 0 ? [{ label: 'Refund to customer', route: `/payments/refund?invoice=${inv.id}` }] : []),
   ];
   const source = inv.kind === 'purchase' ? `#/grn/${inv.sourceId}` : `#/dispatch/${inv.sourceId}`;
   const payments = db.payments.filter((p) => p.allocations.some((a) => a.invoiceId === inv.id));
@@ -97,9 +98,9 @@ export const InvoiceDetail = defineComponent(() => () => {
       </Block>
       <Block title="Totals">
         <Facts items={[['Taxable', inr(inv.taxable)], ...taxes, ['Total', inr(inv.total)], ['Paid', inr(invoicePaid(db, inv))], ['Returned', inr(invoiceReturned(db, inv))], ['Outstanding', inr(invoiceOutstanding(db, inv))]]} />
-        <span class="text-ink-gray-6">GST rates and split are placeholders until the company's CA validates them.</span>
+        <p class="text-p-base text-ink-gray-6">GST rates and split are placeholders until the company's CA validates them.</p>
       </Block>
-      <Block title={inv.kind === 'sales' ? 'Receipts' : 'Payments'}>
+      <Block title={inv.kind === 'sales' ? 'Receipts and refunds' : 'Payments'}>
         <DataTable
           columns={['Number', 'Date', 'Allocated']}
           empty="Nothing allocated yet"
@@ -146,7 +147,7 @@ export const PaymentList = defineComponent(() => () => {
             <a class="text-ink-blue-link hover:underline" href={`#/payments/${p.id}`}>
               {p.number}
             </a>,
-            p.direction === 'in' ? 'Receipt' : 'Payment',
+            paymentType(p),
             party(p.partyId),
             p.date,
             p.method,
@@ -181,9 +182,69 @@ const AllocationTable = defineComponent((props: { partyId: string; kind: 'sales'
   );
 });
 
+/** How the money moved, and its reference when the method asks for one. */
+const MethodFields = defineComponent((props: { method: string; reference: string; onMethod: (v: string) => void; onReference: (v: string) => void }) => () => {
+  const methods = activeCodes(useDb(), 'methods');
+  const needsReference = !!methods.find((m) => m.name === props.method)?.needsReference;
+  return (
+    <>
+      <SelectField label="Method" value={props.method} onChange={(v) => props.onMethod(v ?? '')} options={methods.map((m) => ({ value: m.name, label: m.name, description: m.description }))} />
+      <TextField
+        label="Reference"
+        labelTooltip={FIELD_HELP['Reference']}
+        description="UTR or cheque number"
+        isOptional={!needsReference}
+        isRequired={needsReference}
+        value={props.reference}
+        onChange={props.onReference}
+      />
+    </>
+  );
+});
+
+/** #/payments/refund?invoice=…: pays back the credit a return left on a paid invoice. */
+export const RefundNew = defineComponent(() => {
+  const db = useDb();
+  const router = useRouter();
+  const { run, alert } = useAction();
+  const { query } = useRoute();
+  const invoice = db.invoices.find((i) => i.id === query.invoice);
+  const date = shallowRef(today());
+  const amount = shallowRef(invoice ? refundable(db, invoice) : 0);
+  const method = shallowRef<Payment['method']>(activeCodes(db, 'methods')[0]?.name ?? '');
+  const reference = shallowRef('');
+  return () => {
+    const db = useDb();
+    const party = usePartyName();
+    const inv = db.invoices.find((i) => i.id === query.invoice);
+    if (!inv || refundable(db, inv) <= 0) return <EmptyState title="Nothing to refund" description="A refund starts from a paid sales invoice whose goods came back." />;
+    const save = () => {
+      const p = run((d, role) => recordRefund(d, role, { invoiceId: inv.id, date: date.value, amount: amount.value, method: method.value, reference: reference.value }));
+      if (p) router.push(`/payments/${p.id}`);
+    };
+    return (
+      <Page
+        title="Refund to customer"
+        subtitle={`${party(inv.partyId)}, ${inv.number}. ${inr(refundable(db, inv))} can be refunded.`}
+        actions={
+          <>
+            <Button label="Cancel" tooltip={ACTION_HELP['Cancel']} onClick={() => router.back()} />
+            <Button label="Post refund" tooltip={ACTION_HELP['Post refund']} onClick={save} variant="solid" />
+          </>
+        }>
+        {alert()}
+        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <DateField label="Date" value={date.value} onChange={(v) => (date.value = v)} />
+          <NumberField label="Amount" units="₹" min={0} step={0.01} value={amount.value} onChange={(v) => (amount.value = v)} />
+          <MethodFields method={method.value} reference={reference.value} onMethod={(v) => (method.value = v)} onReference={(v) => (reference.value = v)} />
+        </div>
+      </Page>
+    );
+  };
+});
+
 export const PaymentNew = defineComponent(() => {
   const db = useDb();
-  const methods = activeCodes(db, 'methods');
   const router = useRouter();
   const { run, alert } = useAction();
   const { query } = useRoute();
@@ -193,13 +254,11 @@ export const PaymentNew = defineComponent(() => {
   const partyId = shallowRef(invoice?.partyId ?? '');
   const date = shallowRef(today());
   const amount = shallowRef(due);
-  const method = shallowRef<Payment['method']>(methods[0]?.name ?? '');
+  const method = shallowRef<Payment['method']>(activeCodes(db, 'methods')[0]?.name ?? '');
   const reference = shallowRef('');
   const alloc = shallowRef<Record<string, number>>(invoice ? { [invoice.id]: due } : {});
   return () => {
     const { direction } = useRoute().params as Record<string, string | undefined> as { direction: 'in' | 'out' };
-    const db = useDb();
-    const methods = activeCodes(db, 'methods');
     const save = () => {
       const allocations = Object.entries(alloc.value).map(([invoiceId, a]) => ({ invoiceId, amount: a }));
       const p = run((d, role) => recordPayment(d, role, { direction, partyId: partyId.value, date: date.value, amount: amount.value, method: method.value, reference: reference.value, allocations }));
@@ -210,7 +269,7 @@ export const PaymentNew = defineComponent(() => {
         title={direction === 'in' ? 'Record customer receipt' : 'Record supplier payment'}
         actions={
           <>
-            <Button label="Cancel" tooltip={ACTION_HELP['Cancel']} onClick={() => router.back()} variant="ghost" />
+            <Button label="Cancel" tooltip={ACTION_HELP['Cancel']} onClick={() => router.back()} />
             <Button label="Post" tooltip={ACTION_HELP['Post']} onClick={save} variant="solid" />
           </>
         }>
@@ -226,20 +285,11 @@ export const PaymentNew = defineComponent(() => {
           />
           <DateField label="Date" value={date.value} onChange={(v) => (date.value = v)} />
           <NumberField label="Amount" units="₹" min={0} step={0.01} value={amount.value} onChange={(v) => (amount.value = v)} />
-          <SelectField label="Method" value={method.value} onChange={(v) => (method.value = v ?? '')} options={methods.map((m) => ({ value: m.name, label: m.name, description: m.description }))} />
-          <TextField
-            label="Reference"
-            labelTooltip={FIELD_HELP['Reference']}
-            description="UTR or cheque number"
-            isOptional={!methods.find((m) => m.name === method.value)?.needsReference}
-            isRequired={!!methods.find((m) => m.name === method.value)?.needsReference}
-            value={reference.value}
-            onChange={(v) => (reference.value = v)}
-          />
+          <MethodFields method={method.value} reference={reference.value} onMethod={(v) => (method.value = v)} onReference={(v) => (reference.value = v)} />
         </div>
         {partyId.value && (
           <Block title="Allocate to invoices">
-            <span class="text-ink-gray-6">Optional. Whatever you don't allocate stays on the payment as unallocated.</span>
+            <p class="text-p-base text-ink-gray-6">Optional. Whatever you don't allocate stays on the payment as unallocated.</p>
             <AllocationTable partyId={partyId.value} kind={direction === 'in' ? 'sales' : 'purchase'} amounts={alloc.value} onChange={(v) => (alloc.value = v)} />
           </Block>
         )}
@@ -269,7 +319,10 @@ export const PaymentDetail = defineComponent(() => {
     };
     const unallocated = paymentUnallocated(p);
     return (
-      <Page title={`${p.direction === 'in' ? 'Receipt' : 'Payment'} ${p.number}`} subtitle={party(p.partyId)}>
+      <Page
+        title={`${paymentType(p)} ${p.number}`}
+        subtitle={party(p.partyId)}
+        actions={<Button label={p.direction === 'in' ? 'Print receipt' : 'Print voucher'} tooltip={ACTION_HELP['Print receipt']} route={`/payments/${p.id}/print`} />}>
         {alert()}
         <Facts
           items={[
@@ -277,10 +330,10 @@ export const PaymentDetail = defineComponent(() => {
             ['Method', p.method],
             ['Reference', p.reference || '—'],
             ['Amount', inr(p.amount)],
-            ['Unallocated', inr(unallocated)],
+            ...(p.isRefund ? [] : [['Unallocated', inr(unallocated)] as [string, string]]),
           ]}
         />
-        <Block title="Allocations">
+        <Block title={p.isRefund ? 'Refunded on' : 'Allocations'}>
           <DataTable
             columns={['Invoice', 'Amount']}
             empty="Not allocated to any invoice"
@@ -292,7 +345,7 @@ export const PaymentDetail = defineComponent(() => {
                   <a class="text-ink-blue-link hover:underline" href={`#/invoices/${inv.id}`}>
                     {inv.number}
                   </a>,
-                  inr(a.amount),
+                  inr(Math.abs(a.amount)),
                 ],
               };
             })}

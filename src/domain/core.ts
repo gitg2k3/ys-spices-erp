@@ -93,6 +93,11 @@ export function notify(db: Db, from: Role, to: Role[], message: string, link: st
   db.notifications.push({ id: uid(), at: now(), fromRole: from, toRoles: to, message, link, readBy: [] });
 }
 
+/** A message for one employee; nobody else sees it. */
+export function notifyPerson(db: Db, from: Role, toEmployeeId: string, message: string, link: string) {
+  db.notifications.push({ id: uid(), at: now(), fromRole: from, toRoles: [], toEmployeeId, message, link, readBy: [] });
+}
+
 export function gstSplit(taxable: number, gstPct: number, intraState: boolean) {
   const tax = r2((taxable * gstPct) / 100);
   return intraState

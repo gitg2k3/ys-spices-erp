@@ -27,10 +27,10 @@ export const TopControls = defineComponent(() => {
     const me = useMe();
     const db = useDb();
     const role = useRole();
-    const unread = inbox(db, role).filter((n) => isUnread(n, role)).length;
+    const unread = inbox(db, role, me?.id).filter((n) => isUnread(n, role)).length;
     const isDark = resolvedColorScheme.value === 'dark';
     return (
-      <div class="flex shrink-0 items-center gap-1">
+      <div class="flex shrink-0 items-center gap-1 sm:border-l sm:border-outline-gray-2 sm:pl-3">
         <Tooltip text={NAV_HELP['/notifications']} side="bottom">
           <RouterLink
             to="/notifications"

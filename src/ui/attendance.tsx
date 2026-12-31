@@ -1,7 +1,7 @@
 import { defineComponent, shallowRef, watch, type VNodeChild } from 'vue';
 import { useDb } from '../domain/store';
 import { addDays, localDate, today } from '../domain/core';
-import { NO_FIX, correctEntry, hasFix, hoursText, isForgotten, logIn, logOut, openEntry, removeEntry, shiftOn, timeOf, workedMinutes, type EntryTimes } from '../domain/services/hr';
+import { NO_FIX, correctEntry, hasFix, hoursText, logIn, logOut, openEntry, overdueLogouts, removeEntry, shiftOn, timeOf, workedMinutes, type EntryTimes } from '../domain/services/hr';
 import { cancelRequest, dayOf, decideRequest, leaveBalance, leaveDays, monthSummary, requestDates, requestText, submitRequest, type Day, type RequestInput } from '../domain/services/attendance';
 import { postAnnouncement, removeAnnouncement } from '../domain/services/people';
 import { activeCodes, findCode } from '../domain/codes';
@@ -170,8 +170,8 @@ const stacked = (main: VNodeChild, below: VNodeChild) => (
 /** Who sent it for them, who decided it and why. */
 const requestNote = (db: Db, r: HrRequest) => [r.sentBy && r.sentBy.employeeId !== r.employeeId && `Sent by ${actorText(db, r.sentBy)}`, r.decidedBy && `${r.status === 'Rejected' ? 'Rejected' : 'Approved'} by ${actorText(db, r.decidedBy)}`, r.decisionNote].filter(Boolean).join('. ');
 
-/** An employee's leave balance and requests. */
-export const MyRequests = defineComponent((props: { emp: Employee }) => {
+/** An employee's leave balance and requests. isSecondary where the page already has a primary button (Log in on the Attendance page). */
+export const MyRequests = defineComponent((props: { emp: Employee; isSecondary?: boolean }) => {
   const { run, alert } = useAction();
   const isAsking = shallowRef(false);
   return () => {
@@ -179,7 +179,7 @@ export const MyRequests = defineComponent((props: { emp: Employee }) => {
     const canAsk = useCan('staff.self');
     const mine = sorted(db.requests.filter((r) => r.employeeId === props.emp.id));
     return (
-      <Block title="My leave" actions={canAsk && <Button label="Ask for leave" tooltip="Send a leave request to your manager" onClick={() => (isAsking.value = true)} variant="solid" />}>
+      <Block title="My leave" actions={canAsk && <Button label="Ask for leave" tooltip="Send a leave request to your manager" onClick={() => (isAsking.value = true)} variant={props.isSecondary ? 'subtle' : 'solid'} />}>
         {alert()}
         <LeaveBalances emp={props.emp} />
         <DataTable
@@ -222,7 +222,7 @@ export const Announcements = defineComponent((props: { canPost?: boolean }) => {
                 key={a.id}
                 label={a.title}
                 description={<><span class="block whitespace-pre-line">{a.body}</span><span class="block text-ink-gray-5">{a.at.slice(0, 10)}</span></>}
-                endContent={canPost && <Button label="Remove" tooltip="Take this announcement down" onClick={() => run((d, role) => removeAnnouncement(d, role, a.id))} variant="ghost" />}
+                endContent={canPost && <Button label="Remove" tooltip="Take this announcement down" onClick={() => run((d, role) => removeAnnouncement(d, role, a.id))} theme="red" variant="ghost" />}
               />
             ))}
           </ItemList>
@@ -262,7 +262,7 @@ export const AttendancePage = defineComponent(() => {
           <DayCard key={emp.id} emp={emp} note={note.value} onPunched={() => (note.value = '')} />
         </Block>
         <MyMonth emp={emp} />
-        <MyRequests emp={emp} />
+        <MyRequests emp={emp} isSecondary />
         <Documents key={`doc-${emp.id}`} emp={emp} isOwn />
         <Block title="My recent log-ins">
           <DataTable columns={LOG_COLUMNS} rows={rows(db.attendance.filter((a) => a.employeeId === emp.id), () => emp.name, false).slice(0, 14)} empty="No days logged yet" />
@@ -291,7 +291,7 @@ const LogForEmployee = defineComponent(() => {
     };
     return (
       <Block title="Log in for an employee">
-        <span class="text-ink-gray-6">For someone who can't do it themselves right now. It is saved with your name and no location. If they started earlier, set the right time afterwards with Correct in the list of log-ins.</span>
+        <span class="text-p-base text-ink-gray-6">For someone who can't do it themselves right now. It is saved with your name and no location. If they started earlier, set the right time afterwards with Correct in the list of log-ins.</span>
         {alert()}
         <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <SelectField label="Employee" hasSearch value={who.value || null} onChange={(v) => (who.value = v ?? '')} options={db.employees.filter((e) => e.active && e.id !== me?.id).map((e) => ({ value: e.id, label: e.name, description: e.code }))} />
@@ -326,12 +326,13 @@ export const TeamPage = defineComponent(() => {
   return () => {
     const db = useDb();
     const me = useMe()?.id;
+    const overdue = new Set(overdueLogouts(db));
     /** Opens the times of a log in. For a forgotten log out, the shift's end is only a suggestion. */
     const fixButton = (a: Attendance, label: string) => {
       const emp = db.employees.find((e) => e.id === a.employeeId)!;
       if (emp.id === me) return <span class="text-sm text-ink-gray-6">Another manager corrects this</span>;
-      const logout = a.logoutAt ? timeOf(a.logoutAt) : isForgotten(a) ? String(shiftOn(db, emp, a.date)?.end ?? '') : '';
-      return <Button label={label} tooltip={`Change when ${emp.name} logged in or out on ${a.date}`} onClick={() => (fixing.value = { id: a.id, name: emp.name, date: localDate(a.loginAt), login: timeOf(a.loginAt), logout, reason: '' })} />;
+      const logout = a.logoutAt ? timeOf(a.logoutAt) : overdue.has(a) ? String(shiftOn(db, emp, a.date)?.end ?? '') : '';
+      return <Button label={label} tooltip={`Change when ${emp.name} logged in or out on ${a.date}`} onClick={() => (fixing.value = { id: a.id, name: emp.name, date: localDate(a.loginAt), login: timeOf(a.loginAt), logout, reason: '' })} variant="ghost" />;
     };
     const staff = db.employees.filter((e) => e.active);
     const name = (id: string) => db.employees.find((e) => e.id === id)?.name ?? '—';
@@ -339,7 +340,7 @@ export const TeamPage = defineComponent(() => {
     const board = staff.filter((e) => !e.joinedOn || e.joinedOn <= (date.value || today())).map((emp) => ({ emp, day: dayOf(db, emp, date.value || today()) }));
     const count = (test: (d: Day) => boolean) => String(board.filter(({ day }) => test(day)).length);
     const summaries = staff.map((emp) => ({ emp, s: monthSummary(db, emp, month.value) }));
-    const toCheck = summaries.flatMap(({ emp, s }) => s.days.filter((d) => dayNotes(d) || d.status === 'Absent').map((day) => ({ emp, day }))).sort((a, b) => b.day.date.localeCompare(a.day.date));
+    const toCheck = summaries.flatMap(({ emp, s }) => s.days.filter((d) => dayNotes(d) || d.status === 'Absent' || d.entries.some((a) => overdue.has(a))).map((day) => ({ emp, day }))).sort((a, b) => b.day.date.localeCompare(a.day.date));
     const register = db.attendance.filter((a) => a.date >= from.value && a.date <= to.value && (!who.value || a.employeeId === who.value));
     // The buttons sit beside the name: this table is wide, and at its end they would be out of view.
     const registerRows = rows(register, name, true).map((r) => {
@@ -348,7 +349,7 @@ export const TeamPage = defineComponent(() => {
         ...r,
         cells: [...r.cells.slice(0, 2), <div class="flex items-center gap-1">
           {fixButton(a, 'Correct')}
-          {a.employeeId !== me && <Button label="Remove" tooltip="Delete a log in that should not be there" onClick={() => why.ask(`Remove the log in of ${name(a.employeeId)} on ${a.date} at ${timeOf(a.loginAt)}? This cannot be undone`, (reason) => run((d, role, me) => removeEntry(d, role, me, a.id, reason)))} variant="ghost" />}
+          {a.employeeId !== me && <Button label="Remove" tooltip="Delete a log in that should not be there" onClick={() => why.ask(`Remove the log in of ${name(a.employeeId)} on ${a.date} at ${timeOf(a.loginAt)}? This cannot be undone`, (reason) => run((d, role, me) => removeEntry(d, role, me, a.id, reason)))} theme="red" variant="ghost" />}
         </div>, ...r.cells.slice(2)],
       };
     });
@@ -402,7 +403,7 @@ export const TeamPage = defineComponent(() => {
                 day.date, link(emp), <StatusLabel status={day.status} />,
                 day.entries[0] ? timeOf(day.entries[0].loginAt) : '—',
                 day.entries.at(-1)?.logoutAt ? timeOf(day.entries.at(-1)!.logoutAt!) : '—',
-                dayNotes(day), day.entries.filter((a) => isForgotten(a)).map((a) => fixButton(a, 'Set log out')),
+                dayNotes(day) || (day.entries.some((a) => overdue.has(a)) ? 'not logged out yet' : ''), day.entries.filter((a) => overdue.has(a)).map((a) => fixButton(a, 'Set log out')),
               ],
             }))}
           />
@@ -429,7 +430,7 @@ export const TeamPage = defineComponent(() => {
               rows={() => register.map((a) => [a.date, db.employees.find((e) => e.id === a.employeeId)?.code, name(a.employeeId), timeOf(a.loginAt), placeText(a.loginLoc), a.logoutAt && timeOf(a.logoutAt), placeText(a.logoutLoc), a.logoutAt && (workedMinutes(a) / 60).toFixed(2), a.workType, a.note])}
             />
           }>
-          <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div class="grid gap-4 sm:grid-cols-3 xl:grid-cols-4">
             <DateField label="From" value={from.value} onChange={(v) => (from.value = v)} />
             <DateField label="To" value={to.value} onChange={(v) => (to.value = v)} />
             <SelectField hasClear label="Employee" value={who.value || null} onChange={(v) => (who.value = v ?? '')} options={db.employees.map((e) => ({ value: e.id, label: e.name, description: e.code }))} />
@@ -488,7 +489,7 @@ export const RequestsPage = defineComponent(() => {
                   {canDecide && r.status === 'Pending approval' && r.employeeId !== me && (
                     <>
                       <Button label="Approve" tooltip={`Approve ${title}`} onClick={() => run((d, role, me) => decideRequest(d, role, me, r.id, true))} />
-                      <Button label="Reject" tooltip={`Turn down ${title}`} onClick={() => reason.ask(`Reject ${title}`, (why) => run((d, role, me) => decideRequest(d, role, me, r.id, false, why)))} variant="ghost" />
+                      <Button label="Reject" tooltip={`Turn down ${title}`} onClick={() => reason.ask(`Reject ${title}`, (why) => run((d, role, me) => decideRequest(d, role, me, r.id, false, why)))} theme="red" variant="ghost" />
                     </>
                   )}
                   {canDecide && r.status === 'Approved' && <Button label="Take back" tooltip="Cancel this approved leave; it no longer counts" onClick={() => run((d, role, me) => cancelRequest(d, role, me, r.id))} variant="ghost" />}

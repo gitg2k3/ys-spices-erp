@@ -3,7 +3,8 @@ import { useRoute, useRouter } from 'vue-router';
 import { useDb } from '../domain/store';
 import { today } from '../domain/core';
 import { createReturn, returnableKg } from '../domain/services/returns';
-import { Block, Button, DataTable, DateField, EmptyState, Facts, NumberField, Page, TextField, docLink, inr, kg, useAction, usePartyName } from './shared';
+import { refundable } from '../domain/services/finance';
+import { Block, Button, DataTable, DateField, EmptyState, Facts, NumberField, Page, TextField, docLink, inr, kg, useAction, useCan, usePartyName } from './shared';
 import { DocConnections, invoiceOrder } from './connections';
 import { ACTION_HELP } from './help';
 
@@ -58,7 +59,7 @@ export const ReturnNew = defineComponent(() => {
         subtitle={`${party(inv.partyId)}, against ${inv.number}`}
         actions={
           <>
-            <Button label="Cancel" tooltip={ACTION_HELP['Cancel']} onClick={() => router.back()} variant="ghost" />
+            <Button label="Cancel" tooltip={ACTION_HELP['Cancel']} onClick={() => router.back()} />
             <Button label={isSales ? 'Post credit note' : 'Post debit note'} tooltip={ACTION_HELP['Post return']} onClick={save} variant="solid" />
           </>
         }>
@@ -68,7 +69,7 @@ export const ReturnNew = defineComponent(() => {
             <DateField label="Date" value={date.value} onChange={(v) => (date.value = v)} />
             <TextField label="Reason" isRequired value={reason.value} onChange={(v) => (reason.value = v)} />
           </div>
-          <p class="text-ink-gray-6">
+          <p class="text-p-base text-ink-gray-6">
             {isSales ? 'The goods go back into the same lot on QC hold, where QC releases or rejects them.' : 'The goods leave the lot. Stock reserved for customers, and held stock the supplier has not billed, cannot be returned here.'}
           </p>
         </Block>
@@ -103,7 +104,7 @@ export const ReturnDetail = defineComponent(() => () => {
   const inv = db.invoices.find((i) => i.id === n.invoiceId)!;
   const taxes: [string, string][] = n.igst ? [['IGST', inr(n.igst)]] : [['CGST', inr(n.cgst)], ['SGST', inr(n.sgst)]];
   return (
-    <Page title={`${n.kind === 'sales' ? 'Credit note' : 'Debit note'} ${n.number}`} subtitle={party(n.partyId)}>
+    <Page title={`${n.kind === 'sales' ? 'Credit note' : 'Debit note'} ${n.number}`} subtitle={party(n.partyId)} actions={useCan('payment.record') && refundable(db, inv) > 0 && <Button label="Record refund" tooltip={ACTION_HELP['Record refund']} route={`/payments/refund?invoice=${inv.id}`} variant="solid" />}>
       <Facts items={[['Against invoice', docLink(`/invoices/${n.invoiceId}`, n.invoiceNo)], ['Date', n.date], ['Reason', n.reason]]} />
       <Block title="Lines">
         <DataTable

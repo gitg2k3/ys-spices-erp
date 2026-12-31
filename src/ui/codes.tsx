@@ -5,7 +5,7 @@ import { CODE_LISTS, activeCodes, findCode } from '../domain/codes';
 import { ACTIONS, ROLE_LABELS, ROLES, can, canView } from '../domain/permissions';
 import { saveCode, savePermissions, saveRoles } from '../domain/services/masters';
 import type { CodeEntry, CodeListKey, Role } from '../domain/types';
-import { Button, Block, DataTable, OnCard, Page, StatusLabel, useAction, useCan, useRole, ItemList, ItemRow, TextField, NumberField, SelectField, CheckField, EditDialog } from './shared';
+import { Button, Block, DataTable, Page, StatusLabel, useAction, useCan, useRole, ItemList, ItemRow, TextField, NumberField, SelectField, CheckField, EditDialog } from './shared';
 import { ACTION_HELP } from './help';
 
 const GROUPS = [...new Set(CODE_LISTS.map((l) => l.group))];
@@ -17,7 +17,7 @@ export const MastersHub = defineComponent(() => () => {
   const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
   return (
     <Page title="All masters" subtitle="Reference data the documents pick from. Entries are switched off, never deleted, so old documents keep their values.">
-      <div class="grid gap-4 sm:grid-cols-2">
+      <div class="grid gap-5 sm:grid-cols-2">
         <Block title="Parties & products">
           <ItemList>
             <ItemRow label="Suppliers" description={count(db.parties.filter((p) => p.kind === 'supplier').length, 'supplier')} route="/suppliers" />
@@ -164,7 +164,6 @@ export const RolesPage = defineComponent(() => {
                   grants.value = db.permissions;
                   roles.value = db.roles;
                 }}
-                variant="ghost"
               />
               <Button label="Save" tooltip={ACTION_HELP['Save']} disabled={!dirty} onClick={save} variant="solid" />
             </>
@@ -172,20 +171,20 @@ export const RolesPage = defineComponent(() => {
         }>
         {alert()}
         <Block title="Permissions">
-          <OnCard padding="overflow-x-auto p-2">
+          <div class="overflow-x-auto">
             <table class="w-full text-base">
               <thead>
-                <tr>
-                  <th class="px-2 py-2 text-left font-medium text-ink-gray-5">Module</th>
-                  <th class="px-2 py-2 text-left font-medium text-ink-gray-5">Action</th>
+                <tr class="border-b border-outline-gray-2">
+                  <th scope="col" class="px-2 py-2 text-left align-bottom text-xs font-semibold text-ink-gray-5">Module</th>
+                  <th scope="col" class="px-2 py-2 text-left align-bottom text-xs font-semibold text-ink-gray-5">Action</th>
                   {ROLES.map((r) => (
-                    <th class="px-2 py-2 text-left font-medium text-ink-gray-5" key={r}>
+                    <th scope="col" class="px-2 py-2 text-left align-bottom text-xs font-semibold text-ink-gray-5" key={r}>
                       {roles.value[r].label}
                     </th>
                   ))}
                 </tr>
               </thead>
-              <tbody>
+              <tbody class="[&>tr:nth-child(even)]:bg-surface-gray-1">
                 {ACTIONS.map(([module, action, label], i) => (
                   <tr key={action}>
                     <td class="px-2 py-2 align-top">{ACTIONS[i - 1]?.[0] === module ? '' : <span class="font-medium">{module}</span>}</td>
@@ -205,7 +204,7 @@ export const RolesPage = defineComponent(() => {
                 ))}
               </tbody>
             </table>
-          </OnCard>
+          </div>
         </Block>
         <Block title="Role names">
           <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">

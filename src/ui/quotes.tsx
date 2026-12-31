@@ -9,7 +9,7 @@ import {
 } from '../domain/services/quotes';
 import {
   Block, Button, CheckField, DataTable, DateField, EditDialog, EmptyState, Facts, LineEditor, NumberField, Page, PartySelect, StatusLabel, TextField,
-  blankLine, docLink, inr, kg, useAction, useCan, useItemGrade, usePartyName, useReasonDialog,
+  blankLine, docLink, inr, kg, useAction, useCan, useItemGrade, partyLabel, usePartyName, useReasonDialog,
 } from './shared';
 import { DocConnections } from './connections';
 import { ACTION_HELP, FIELD_HELP } from './help';
@@ -60,7 +60,7 @@ export const RfqForm = defineComponent(() => {
         title={rfq ? `Edit ${rfq.number}` : 'New enquiry'}
         actions={
           <>
-            <Button label="Cancel" tooltip={ACTION_HELP['Cancel']} onClick={() => router.back()} variant="ghost" />
+            <Button label="Cancel" tooltip={ACTION_HELP['Cancel']} onClick={() => router.back()} />
             <Button label="Save draft" tooltip={ACTION_HELP['Save draft']} onClick={save} variant="solid" />
           </>
         }>
@@ -73,11 +73,11 @@ export const RfqForm = defineComponent(() => {
           </div>
         </Block>
         <Block title="Suppliers to ask">
-          <div class="grid gap-3 sm:grid-cols-2">
+          <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {suppliers.map((s) => (
               <CheckField
                 key={s.id}
-                label={s.name}
+                label={partyLabel(s)}
                 description={`${s.city}, ${s.state}`}
                 value={f.supplierIds.includes(s.id)}
                 onChange={(on) => set({ supplierIds: on ? [...f.supplierIds, s.id] : f.supplierIds.filter((x) => x !== s.id) })}
@@ -121,7 +121,7 @@ export const RfqDetail = defineComponent(() => {
     const ordered = db.pos.find((p) => p.id === q.poId)?.supplierId;
     const startQuote = (supplierId: string) =>
       (editing.value = q.quotes.find((x) => x.supplierId === supplierId) ?? { supplierId, rates: {}, freight: 0, validTill: addDays(today(), 7), remarks: '' });
-    const quoteButton = (supplierId: string, label: string) => q.status === 'Sent' && canEdit && <Button label={label} tooltip={ACTION_HELP['Record quote']} onClick={() => startQuote(supplierId)} />;
+    const quoteButton = (supplierId: string, label: string) => q.status === 'Sent' && canEdit && <Button label={label} tooltip={ACTION_HELP['Record quote']} onClick={() => startQuote(supplierId)} variant="ghost" />;
     return (
       <Page
         title={q.number}
@@ -131,7 +131,7 @@ export const RfqDetail = defineComponent(() => {
           canEdit && (
             <>
               {(q.status === 'Draft' || q.status === 'Sent') && (
-                <Button label="Cancel enquiry" onClick={() => reason.ask('Cancel this enquiry', (why) => run((d, r) => cancelRfq(d, r, q.id, why)))} variant="ghost" />
+                <Button label="Cancel enquiry" onClick={() => reason.ask('Cancel this enquiry', (why) => run((d, r) => cancelRfq(d, r, q.id, why)))} theme="red" />
               )}
               {q.status === 'Draft' && (
                 <>
@@ -149,7 +149,7 @@ export const RfqDetail = defineComponent(() => {
           <DataTable columns={['Item / grade', 'Entered', 'Quantity']} rows={q.lines.map((l) => ({ key: l.id, cells: [ig(l.itemId, l.gradeId), entered(l), kg(l.baseKg)] }))} />
         </Block>
         <Block title="Compare quotes">
-          <p class="text-ink-gray-6">Cheapest first. Landed ₹/kg is the goods plus freight, over the whole quantity, before GST.</p>
+          <p class="text-p-base text-ink-gray-6">Cheapest first. Landed ₹/kg is the goods plus freight, over the whole quantity, before GST.</p>
           <DataTable
             columns={['Supplier', 'Landed ₹/kg', 'Total', 'Valid till', '', ...q.lines.map((l) => `${ig(l.itemId, l.gradeId)} ₹/kg`), 'Freight', 'Remarks']}
             rows={[
@@ -166,10 +166,10 @@ export const RfqDetail = defineComponent(() => {
                     {quote.validTill}
                     {isExpired && q.status === 'Sent' && <StatusLabel status="Expired" />}
                   </span>,
-                  <div class="flex gap-1">
+                  <div class="flex gap-2">
                     {quoteButton(quote.supplierId, 'Change quote')}
                     {q.status === 'Sent' && canOrder && !isExpired && (
-                      <Button label="Create PO" tooltip={ACTION_HELP['Create PO']} onClick={() => order(quote.supplierId)} variant={quote === best?.quote ? 'solid' : 'subtle'} />
+                      <Button label="Create PO" tooltip={ACTION_HELP['Create PO']} onClick={() => order(quote.supplierId)} variant={quote === best?.quote ? 'solid' : 'ghost'} />
                     )}
                   </div>,
                   ...q.lines.map((l) => inr(quote.rates[l.id])),
@@ -254,7 +254,7 @@ export const QuotationForm = defineComponent(() => {
         title={quotation ? `Edit ${quotation.number}` : 'New quotation'}
         actions={
           <>
-            <Button label="Cancel" tooltip={ACTION_HELP['Cancel']} onClick={() => router.back()} variant="ghost" />
+            <Button label="Cancel" tooltip={ACTION_HELP['Cancel']} onClick={() => router.back()} />
             <Button label="Save draft" tooltip={ACTION_HELP['Save draft']} onClick={save} variant="solid" />
           </>
         }>
@@ -309,7 +309,7 @@ export const QuotationDetail = defineComponent(() => {
             )}
             {q.status === 'Sent' && canEdit && (
               <>
-                <Button label="Mark lost" tooltip={ACTION_HELP['Mark lost']} onClick={() => reason.ask('Why was it lost?', (why) => run((d, r) => loseQuotation(d, r, q.id, why)))} variant="ghost" />
+                <Button label="Mark lost" tooltip={ACTION_HELP['Mark lost']} onClick={() => reason.ask('Why was it lost?', (why) => run((d, r) => loseQuotation(d, r, q.id, why)))} />
                 <Button label="Revise" tooltip={ACTION_HELP['Revise']} onClick={() => run((d, r) => setQuotationStatus(d, r, q.id, 'Draft'))} />
               </>
             )}

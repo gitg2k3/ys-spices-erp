@@ -82,7 +82,7 @@ export const EmployeeDetail = defineComponent(() => {
           actions={
             canEdit && e.active && (
               <>
-                {x && <Button label="Withdraw" tooltip="The employee is staying; clears the exit and its checklist" onClick={() => run((d, role) => withdrawExit(d, role, e.id))} variant="ghost" />}
+                {x && <Button label="Withdraw" tooltip="The employee is staying; clears the exit and its checklist" onClick={() => run((d, role) => withdrawExit(d, role, e.id))} theme="red" />}
                 <Button label={x ? 'Edit' : 'Record exit'} tooltip="Resignation or termination, with the last working day" onClick={() => (leaving.value = x ? { kind: x.kind, lastDay: x.lastDay, reason: x.reason, canRehire: x.canRehire } : { kind: 'Resigned', lastDay: today(), reason: '', canRehire: true })} />
               </>
             )
@@ -95,15 +95,17 @@ export const EmployeeDetail = defineComponent(() => {
               <div class="flex flex-col gap-3">
                 {EXIT_STEPS.map((step) => <CheckField key={step} label={step} isDisabled={!canEdit || !e.active} value={x.done.includes(step)} onChange={(v) => run((d, role) => setExitStep(d, role, e.id, step, v))} />)}
               </div>
-              {canEdit && e.active && <div><Button label="Finish exit" tooltip="Clearance is complete: the employee can no longer log in" disabled={x.done.length < EXIT_STEPS.length} onClick={() => run((d, role) => finishExit(d, role, e.id))} variant="solid" /></div>}
+              {canEdit && e.active && <div><Button label="Finish exit" tooltip="Clearance is complete: the employee can no longer log in" disabled={x.done.length < EXIT_STEPS.length} onClick={() => run((d, role) => finishExit(d, role, e.id))} theme="red" /></div>}
             </>
           )}
         </Block>
         <EditDialog title={`${e.name} is leaving`} isOpen={leaving.value !== null} onClose={() => (leaving.value = null)} onSave={save} alert={alert()}>
           {leaving.value && (
             <>
-              <SelectField label="Type" value={leaving.value.kind} onChange={(v) => set({ kind: v as EmployeeExit['kind'] })} options={['Resigned', 'Terminated']} />
-              <DateField label="Last working day" value={leaving.value.lastDay} onChange={(v) => set({ lastDay: v })} />
+              <div class="grid gap-4 sm:grid-cols-2">
+                <SelectField label="Type" value={leaving.value.kind} onChange={(v) => set({ kind: v as EmployeeExit['kind'] })} options={['Resigned', 'Terminated']} />
+                <DateField label="Last working day" value={leaving.value.lastDay} onChange={(v) => set({ lastDay: v })} />
+              </div>
               <TextField label="Reason" isRequired value={leaving.value.reason} onChange={(v) => set({ reason: v })} />
               <CheckField label="Can be hired again" value={leaving.value.canRehire} onChange={(v) => set({ canRehire: v })} />
             </>

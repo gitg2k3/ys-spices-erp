@@ -1,9 +1,9 @@
 import { defineComponent, onUnmounted, watchEffect, type FunctionalComponent, type VNodeChild } from 'vue';
-import type { Company, TradeTerms } from '../domain/types';
+import type { Company, Party, TradeTerms } from '../domain/types';
 import { Button, incotermText, inr, packingText } from './shared';
 import logo from '../assets/ys-spices-logo.webp';
 
-/** Shared parts of the printable documents (PO, sales invoice), in the style of the invoice template. */
+/** Shared parts of the printable documents (PO, sales invoice, receipt), in the style of the invoice template. */
 
 export const longDate = (iso: string) => new Date(iso + 'T00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' });
 export const dash = (v?: string) => v?.trim() || '—';
@@ -92,6 +92,30 @@ export const OfficeAddress = defineComponent((props: { c: Company }) => () => {
     </Block>
   );
 });
+
+/** The supplier or customer a document is for, with their code. */
+export const PartyAddress = defineComponent((props: { p: Party; title?: string }) => () => {
+  const { p, title = 'To :' } = props;
+  return (
+    <Block title={title}>
+      <span class="font-semibold">{p.name}</span>
+      <span>Code {p.code}</span>
+      {p.contactName && <span>Attn: {p.contactName}</span>}
+      <span>{dash(p.address)}</span>
+      <span>{[p.city, p.state, p.pincode].filter(Boolean).join(', ')}</span>
+      <span>{dash(p.phone)}</span>
+      <span>GSTIN {dash(p.gstin)}</span>
+    </Block>
+  );
+});
+
+export const Signatory = defineComponent((props: { c: Company }) => () => (
+  <div class="flex flex-col gap-1 justify-end">
+    <span>For {props.c.name}</span>
+    <hr class="border-outline-gray-2" />
+    <span class="text-ink-gray-6">Authorised signatory</span>
+  </div>
+));
 
 /** A small label over its value, for the terms grid. */
 const Term = defineComponent((props: { label: string; value: string }) => () => {

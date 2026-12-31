@@ -24,7 +24,7 @@ export const TravelPage = defineComponent(() => {
     const stops = o ? dayRoute(db, o.employeeId, o.date).stops : [];
     return (
       <Page title="Routes & travel" subtitle="Places the phone reported at log in, at each visit and at log out. Straight lines are shorter than roads.">
-        <div class="grid gap-4 sm:grid-cols-3">
+        <div class="grid gap-4 sm:grid-cols-3 xl:grid-cols-4">
           <DateField label="From" value={from.value} onChange={(v) => (from.value = v)} />
           <DateField label="To" value={to.value} onChange={(v) => (to.value = v)} />
           <SelectField hasClear label="Employee" value={who.value || null} onChange={(v) => (who.value = v ?? '')} options={db.employees.filter((e) => e.isField).map((e) => ({ value: e.id, label: e.name, description: e.code }))} />

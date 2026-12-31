@@ -19,7 +19,7 @@ import { createReturn, returnableKg } from './services/returns';
 import { ageing, marginLines, partyLedger } from './services/reports';
 import { sum, r2, addDays, byDate, today } from './core';
 import { EXIT_STEPS, finishExit } from './services/people';
-import { invoiceStatus, paymentUnallocated } from './services/finance';
+import { invoiceStatus, paymentUnallocated, recordRefund, refundable } from './services/finance';
 import { lotBalance } from './services/inventory';
 import { cancelVisit, completeVisit, isLastOwner, staffByPhone, hoursText, logIn, logOut, monthStats, proofStamp, saveEmployee, saveVisit, workedMinutes } from './services/hr';
 
@@ -400,6 +400,29 @@ describe('supplier and customer onboarding', () => {
     expect(() => approveParty(db, 'sales_mgr', c.id)).toThrow(/not allowed/);
     approveParty(db, 'accounts', c.id);
     expect(saveSo(db, o, soInput(c.id)).status).toBe('Draft');
+  });
+
+  it('gives each party a code once, and older saved parties get theirs on load', () => {
+    const db = seed();
+    const codes = () => db.parties.map((p) => p.code);
+    expect(codes()).toEqual(['SUP-001', 'SUP-002', 'SUP-003', 'SUP-004', 'CUS-001', 'CUS-002', 'CUS-003', 'CUS-004', 'CUS-005']);
+    const c = saveParty(db, o, newCustomer);
+    expect(c.code).toBe('CUS-006');
+    saveParty(db, o, { ...newCustomer, name: 'Kochi Curry', ...{ code: 'CUS-001' } }, c.id); // an edit can't change it
+    expect(c.code).toBe('CUS-006');
+    const saved = codes();
+    db.parties.slice(0, 4).forEach((p) => delete (p as Partial<typeof p>).code);
+    backfillMasters(db);
+    expect(codes()).toEqual(saved);
+  });
+
+  it("numbers a supplier's bill from their code unless one is typed", () => {
+    const db = emptyDb();
+    const bill = (supplierInvoiceNo: string) => {
+      const lot = receive(db, sentPo(db, 100).id, 100, 100);
+      return createPurchaseInvoice(db, o, { grnId: lot.grnId, supplierInvoiceNo, date: '2026-12-06', lines: [{ grnLineId: lot.grnLineId, kg: 100, rate: 100 }] }).supplierInvoiceNo;
+    };
+    expect([bill(''), bill('WCT/77'), bill(' ')]).toEqual(['SUP-001-001', 'WCT/77', 'SUP-001-003']);
   });
 
   it('any edit sends it back for approval, and a rejection needs a reason', () => {
@@ -816,6 +839,34 @@ describe('returns', () => {
     back(db, inv.id, 100);
     expect(invoiceStatus(db, inv)).toBe('Paid');
     expect(partyLedger(db, inv.partyId, '2026-12-01', '2026-12-31').closing).toBe(-15750);
+  });
+
+  it('a refund pays back the credit once, and settles the invoice and the ledger', () => {
+    const db = emptyDb();
+    const { inv } = sold(db);
+    const refund = (amount: number, over = {}, role: Parameters<typeof recordRefund>[1] = 'accounts') => recordRefund(db, role, { invoiceId: inv.id, date: '2026-12-11', amount, method: 'Cash', reference: '', ...over });
+    back(db, inv.id, 50);
+    expect(() => refund(1)).toThrow(/no credit/); // not paid yet, so the return only lowers what is owed
+    const due = invoiceOutstanding(db, inv);
+    recordPayment(db, o, { direction: 'in', partyId: inv.partyId, date: '2026-12-10', amount: due, method: 'Cash', reference: '', allocations: [{ invoiceId: inv.id, amount: due }] });
+    back(db, inv.id, 100);
+    expect(refundable(db, inv)).toBe(15750);
+    expect(() => refund(15750.01)).toThrow(/only ₹15750/);
+    expect(() => refund(0.001)).toThrow(/more than 0/);
+    expect(() => refund(100, { date: '2026-12-09' })).toThrow(/before the return/);
+    expect(() => refund(100, { method: 'UPI' })).toThrow(/reference/);
+    expect(() => refund(100, {}, 'sales_exec')).toThrow(/not allowed/);
+    const part = refund(5750);
+    expect(part.number).toMatch(/^RFD-/);
+    expect(paymentUnallocated(part)).toBe(0);
+    expect(() => allocatePayment(db, o, part.id, inv.id, 1)).toThrow();
+    refund(10000);
+    expect(() => refund(1)).toThrow(/no credit/);
+    expect(invoiceOutstanding(db, inv)).toBe(0);
+    expect(invoiceStatus(db, inv)).toBe('Paid');
+    const ledger = partyLedger(db, inv.partyId, '2026-12-01', '2026-12-31');
+    expect(ledger.closing).toBe(0);
+    expect(ledger.rows.at(-1)).toMatchObject({ type: 'Refund', debit: 10000, credit: 0 });
   });
 
   it('a supplier return takes held stock first and never touches reserved kg', () => {

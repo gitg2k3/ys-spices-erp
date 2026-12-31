@@ -6,8 +6,15 @@ import { isYearly } from './attendance';
 
 const GSTIN = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]$/;
 
-export function saveParty(db: Db, role: Role, input: Omit<Party, 'id'>, id?: string): Party {
+/** Parties are never deleted, so the next number is never one used before. */
+export function nextPartyCode(db: Db, kind: Party['kind']) {
+  const n = Math.max(0, ...db.parties.filter((p) => p.kind === kind).map((p) => Number(p.code?.slice(4)) || 0));
+  return `${kind === 'supplier' ? 'SUP' : 'CUS'}-${String(n + 1).padStart(3, '0')}`;
+}
+
+export function saveParty(db: Db, role: Role, input: Omit<Party, 'id' | 'code'>, id?: string): Party {
   assertCan(db, role, 'master.edit');
+  const code = id ? find(db.parties, id, 'Party').code : nextPartyCode(db, input.kind);
   check(input.name.trim(), 'Name is required');
   check(input.state.trim(), 'State is required (it decides CGST/SGST vs IGST)');
   check(!input.gstin || GSTIN.test(input.gstin), 'GSTIN must be 15 characters, e.g. 36AAACY1234B1Z7');
@@ -19,7 +26,7 @@ export function saveParty(db: Db, role: Role, input: Omit<Party, 'id'>, id?: str
   // The credit days follow the picked payment term, so due dates and the master agree.
   const termsDays = term ? Number(term.days) : input.termsDays;
   // Every save, new or edit, goes back for approval before the party can be used on orders.
-  const p = upsert(db, role, db.parties, 'party', { ...input, termsDays, name: input.name.trim(), approval: 'Pending approval', rejectReason: undefined }, id);
+  const p = upsert(db, role, db.parties, 'party', { ...input, code, termsDays, name: input.name.trim(), approval: 'Pending approval', rejectReason: undefined }, id);
   notify(db, role, rolesWith(db, 'party.approve'), `Approve ${p.kind} ${p.name} (credit limit ₹${p.creditLimit.toLocaleString('en-IN')})`, `/${p.kind}s`);
   return p;
 }

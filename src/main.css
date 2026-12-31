@@ -14,3 +14,217 @@ body {
 [data-theme='dark'] {
   color-scheme: dark;
 }
+
+/* Pop-up messages must not end up on a printed document. */
+@media print {
+  [data-sonner-toaster] {
+    display: none !important;
+  }
+}
+
+/*
+ * Desktop design system, after Apple's Human Interface Guidelines for macOS. See docs/design-system.md.
+ * App.tsx sets data-desktop on every ERP page, so the phone screen and printed documents are untouched.
+ */
+:root[data-desktop] {
+  font-family: -apple-system, InterVar, ui-sans-serif, system-ui, sans-serif;
+
+  /* Type: macOS text styles, size / line height / tracking. */
+  --type-2xs: 10px; /* Caption */
+  --type-2xs-lh: 13px;
+  --type-2xs-ls: 0.012em;
+  --type-xs: 11px; /* Subheadline */
+  --type-xs-lh: 14px;
+  --type-xs-ls: 0.006em;
+  --type-sm: 12px; /* Callout */
+  --type-sm-lh: 15px;
+  --type-sm-ls: 0;
+  --type-base: 13px; /* Body */
+  --type-base-lh: 16px;
+  --type-base-ls: -0.006em;
+  --type-lg: 15px; /* Title 3 */
+  --type-lg-lh: 20px;
+  --type-lg-ls: -0.016em;
+  --type-xl: 17px; /* Title 2 */
+  --type-xl-lh: 22px;
+  --type-xl-ls: -0.026em;
+  --type-2xl: 17px;
+  --type-2xl-lh: 22px;
+  --type-2xl-ls: -0.026em;
+  --type-3xl: 22px; /* Title 1 */
+  --type-3xl-lh: 26px;
+  --type-3xl-ls: -0.012em;
+  /* The same sizes for sentences that wrap. */
+  --type-p-sm: 12px;
+  --type-p-sm-lh: 17px;
+  --type-p-sm-ls: 0;
+  --type-p-base: 13px;
+  --type-p-base-lh: 19px;
+  --type-p-base-ls: -0.006em;
+
+  /* Accent: system blue in its increased-contrast value, so white text on it passes 4.5:1. */
+  --accent: #1e6ef4;
+  --accent-hover: #1a62dc;
+  --accent-pressed: #1555c0;
+  --focus-outline-default: 2px solid #0088ff;
+
+  /* Fills for bezelled controls: see-through, so they show on a card and on the window alike. */
+  --fill: rgb(118 118 128 / 0.12);
+  --fill-hover: rgb(118 118 128 / 0.18);
+  --fill-pressed: rgb(118 118 128 / 0.26);
+}
+
+:root[data-desktop]:not([data-theme='dark']) {
+  --surface-window: #f5f5f7;
+  --surface-sidebar: #ebebf0;
+  --surface-gray-1: #f7f7fa;
+  --surface-gray-2: #f2f2f7;
+  --surface-gray-3: #ebebf0;
+  --surface-gray-4: #e5e5ea;
+  --surface-gray-5: #d1d1d6;
+  --surface-gray-6: #aeaeb2;
+  --ink-gray-4: #747479;
+  --ink-gray-5: #66666a;
+  --ink-gray-6: #58585c;
+  --ink-gray-7: #48484a;
+  --ink-gray-8: #2c2c2e;
+  --ink-gray-9: #1d1d1f;
+  --ink-blue-link: #1763db;
+  --ink-blue-7: #0a5cb8;
+  --ink-amber-7: #8a5200;
+  --outline-gray-1: #ebebf0;
+  --outline-gray-2: #dfdfe4;
+  --outline-gray-3: #c7c7cc;
+  --outline-gray-4: #8e8e93;
+  --control: #ffffff;
+}
+
+:root[data-desktop][data-theme='dark'] {
+  --focus-outline-default: 2px solid #0091ff;
+  --fill: rgb(118 118 128 / 0.28);
+  --fill-hover: rgb(118 118 128 / 0.38);
+  --fill-pressed: rgb(118 118 128 / 0.48);
+  --surface-window: #141416;
+  --surface-sidebar: #1c1c1e;
+  --surface-base: #1c1c1e;
+  --surface-gray-1: #242426;
+  --surface-gray-2: #2c2c2e;
+  --surface-gray-3: #363638;
+  --surface-gray-4: #3a3a3c;
+  --surface-gray-5: #48484a;
+  --surface-gray-6: #636366;
+  --surface-elevation-1: #2c2c2e;
+  --surface-elevation-2: #2c2c2e;
+  --surface-elevation-3: #3a3a3c;
+  --ink-gray-4: #98989d;
+  --ink-gray-5: #a1a1a6;
+  --ink-gray-6: #aeaeb2;
+  --ink-gray-7: #c7c7cc;
+  --ink-gray-8: #e5e5ea;
+  --ink-gray-9: #f5f5f7;
+  --ink-blue-link: #5cb8ff;
+  --ink-red-6: #ff6165;
+  --outline-gray-1: #2c2c2e;
+  --outline-gray-2: #38383a;
+  --outline-gray-3: #54545a;
+  --outline-gray-4: #7c7c80;
+  --control: #242426;
+}
+
+/* Buttons and boxes: the one prominent action, and what is ticked, wear the accent. Tooltips and toasts share those greys, so it is set per control. */
+:root[data-desktop] :is(button, a, [type='checkbox'], [type='radio']):not([data-sonner-toaster] *) {
+  --surface-gray-10: var(--accent);
+  --surface-gray-9: var(--accent-hover);
+  --surface-gray-8: var(--accent-pressed);
+  --surface-gray-2: var(--fill);
+  --surface-gray-3: var(--fill-hover);
+  --surface-gray-4: var(--fill-pressed);
+}
+:root[data-desktop] :is(button, a).bg-surface-gray-10 {
+  --ink-base: #ffffff;
+}
+
+/* Pages sit on the window colour; cards, tables and the title bar are the lighter content layer on it. */
+:root[data-desktop] body {
+  background-color: var(--surface-window);
+}
+
+/* Entry fields and pop-up buttons (frappe-ui's subtle inputs): a white bezel with a visible edge, ringed in the accent while in use. */
+:root[data-desktop] .border-\[--surface-gray-2\] {
+  --ink-gray-7: var(--ink-gray-8);
+  background-color: var(--control);
+  border-color: var(--outline-gray-3);
+}
+:root[data-desktop] .border-\[--surface-gray-2\]:hover {
+  border-color: var(--outline-gray-4);
+}
+:root[data-desktop] .border-\[--surface-gray-2\]:is(:focus, :focus-within, [data-state='open']) {
+  border-color: var(--accent);
+  outline: 2px solid color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+/* The arrow in a searchable list and tick boxes are drawn at 14 to 16 px; their click area goes past the 20 px minimum. */
+:root[data-desktop] :is(button[aria-label='Show popup'], [type='checkbox']) {
+  position: relative;
+}
+:root[data-desktop] :is(button[aria-label='Show popup'], [type='checkbox'])::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+}
+
+/* Grey badges and message boxes: see-through fills, so they show on a card, a striped row and the window. */
+:root[data-desktop] .rounded-full.bg-surface-gray-2 {
+  background-color: var(--fill);
+}
+:root[data-desktop] .rounded-6.bg-surface-gray-1 {
+  background-color: rgb(118 118 128 / 0.08);
+}
+
+/* These ship with a fixed size, so they don't read --type-*. */
+:root[data-desktop] .text-base-medium {
+  font-size: var(--type-base);
+  letter-spacing: var(--type-base-ls);
+}
+:root[data-desktop] .text-2xl-semibold {
+  font-size: var(--type-2xl);
+  letter-spacing: var(--type-2xl-ls);
+}
+
+/* The menu: body-size rows under small bold headings, icons in the accent on the current row. */
+:root[data-desktop] [data-slot='sidebar-item'] {
+  --type-sm: 13px;
+  --type-sm-ls: -0.006em;
+}
+:root[data-desktop] [data-slot='sidebar-section'] h3 {
+  font-size: var(--type-xs);
+  font-weight: 600;
+}
+
+@media (prefers-contrast: more) {
+  :root[data-desktop]:not([data-theme='dark']) {
+    --ink-gray-4: #58585c;
+    --ink-gray-5: #48484a;
+    --ink-gray-6: #3a3a3c;
+    --outline-gray-1: #aeaeb2;
+    --outline-gray-2: #8e8e93;
+    --outline-gray-3: #6c6c70;
+  }
+  :root[data-desktop][data-theme='dark'] {
+    --ink-gray-4: #c7c7cc;
+    --ink-gray-5: #d1d1d6;
+    --ink-gray-6: #e5e5ea;
+    --outline-gray-1: #636366;
+    --outline-gray-2: #7c7c80;
+    --outline-gray-3: #aeaeb2;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-desktop] *,
+  :root[data-desktop] *::before,
+  :root[data-desktop] *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

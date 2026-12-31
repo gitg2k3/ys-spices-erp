@@ -3,7 +3,7 @@ import { daysBetween, find, lineTaxable, r2, r3, sum, today } from '../core';
 import { activeReservedKg, lotBalance } from './inventory';
 import { poDisplayStatus, poLineReceivedKg } from './procurement';
 import { soDisplayStatus, soLineStats } from './sales';
-import { invoiceOutstanding, invoiceStatus, lineReturnedKg } from './finance';
+import { invoiceOutstanding, invoiceStatus, lineReturnedKg, paymentType } from './finance';
 
 const names = (db: Db, itemId: string, gradeId: string) => ({
   item: find(db.items, itemId, 'Item').name,
@@ -147,7 +147,7 @@ export interface PartyLedgerRow {
  */
 export function partyLedger(db: Db, partyId: string, from: string, to: string) {
   const isCustomer = find(db.parties, partyId, 'Party').kind === 'customer';
-  // `up` raises the balance: an invoice. It is a debit in a customer's account and a credit in a supplier's.
+  // `up` raises the balance: an invoice, or a refund. It is a debit in a customer's account and a credit in a supplier's.
   const entry = (id: string, date: string, type: string, number: string, route: string, amount: number, up: boolean) => ({
     key: id, date, type, number, route, change: up ? amount : -amount,
     debit: up === isCustomer ? amount : 0, credit: up === isCustomer ? 0 : amount,
@@ -155,7 +155,7 @@ export function partyLedger(db: Db, partyId: string, from: string, to: string) {
   const all = [
     ...db.invoices.filter((i) => i.partyId === partyId).map((i) => entry(i.id, i.date, 'Invoice', i.number, `/invoices/${i.id}`, i.total, true)),
     ...db.returns.filter((n) => n.partyId === partyId).map((n) => entry(n.id, n.date, n.kind === 'sales' ? 'Credit note' : 'Debit note', n.number, `/returns/${n.id}`, n.total, false)),
-    ...db.payments.filter((p) => p.partyId === partyId).map((p) => entry(p.id, p.date, p.direction === 'in' ? 'Receipt' : 'Payment', p.number, `/payments/${p.id}`, p.amount, false)),
+    ...db.payments.filter((p) => p.partyId === partyId).map((p) => entry(p.id, p.date, paymentType(p), p.number, `/payments/${p.id}`, p.amount, !!p.isRefund)),
   ].sort((a, b) => a.date.localeCompare(b.date));
   const opening = r2(sum(all.filter((e) => e.date < from).map((e) => e.change)));
   let balance = opening;

@@ -38,11 +38,11 @@ export const Documents = defineComponent((props: { emp: Employee; isOwn?: boolea
                 {canDecide && x.status === 'Pending approval' && (
                   <>
                     <Button label="Approve" tooltip="The photo is readable and belongs to this person" onClick={() => run((d, role, me) => decideDocument(d, role, me, x.id, true))} />
-                    <Button label="Reject" tooltip="Ask for a better or different photo" onClick={() => reason.ask(`Reject the ${x.kind} of ${emp.name}`, (why) => run((d, role, me) => decideDocument(d, role, me, x.id, false, why)))} variant="ghost" />
+                    <Button label="Reject" tooltip="Ask for a better or different photo" onClick={() => reason.ask(`Reject the ${x.kind} of ${emp.name}`, (why) => run((d, role, me) => decideDocument(d, role, me, x.id, false, why)))} variant="ghost" theme="red" />
                   </>
                 )}
                 {isOwn && canAdd && x.status === 'Pending approval' && <Button label="Take back" tooltip="Remove this photo before it is checked" onClick={() => run((d, role, me) => removeDocument(d, role, me, x.id))} variant="ghost" />}
-                {canDecide && x.status !== 'Pending approval' && <Button label="Delete" tooltip="Delete the photo for good" onClick={() => reason.ask(`Delete the ${x.kind} of ${emp.name} for good`, (why) => run((d, role, me) => removeDocument(d, role, me, x.id, why)))} variant="ghost" />}
+                {canDecide && x.status !== 'Pending approval' && <Button label="Delete" tooltip="Delete the photo for good" onClick={() => reason.ask(`Delete the ${x.kind} of ${emp.name} for good`, (why) => run((d, role, me) => removeDocument(d, role, me, x.id, why)))} variant="ghost" theme="red" />}
               </div>,
             ],
           }))}

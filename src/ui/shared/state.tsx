@@ -36,6 +36,7 @@ export function useAction() {
     try {
       let handoffs: Notification[] = [];
       let names = (_: Role[]) => '';
+      let nameOf = (_: string) => '';
       let canOpen = false; // field staff can't open ERP pages
       const r = transact((d) => {
         const before = d.notifications.length;
@@ -47,10 +48,13 @@ export function useAction() {
         if (me) for (const a of d.audit.slice(logged)) a.by = me;
         handoffs = d.notifications.slice(before);
         names = (roles) => roleNames(d, roles);
+        nameOf = (id) => d.employees.find((e) => e.id === id)?.name ?? '';
         return out;
       });
       handoffs.forEach((n) =>
-        toast(`Next: ${names(n.toRoles)} (notified). ${n.message}`, { id: n.id, duration: 8000, ...(canOpen && { action: { label: 'Open', onClick: () => router.push(n.link) } }) }),
+        n.toEmployeeId
+          ? toast(`${nameOf(n.toEmployeeId)} is notified`, { id: n.id })
+          : toast(`Next: ${names(n.toRoles)} (notified). ${n.message}`, { id: n.id, duration: 8000, ...(canOpen && { action: { label: 'Open', onClick: () => router.push(n.link) } }) }),
       );
       error.value = '';
       return r;
