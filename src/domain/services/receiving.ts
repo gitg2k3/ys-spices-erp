@@ -1,6 +1,7 @@
 import type { Db, GoodsReceipt, Lot, Role } from '../types';
-import { assertCan } from '../permissions';
+import { assertCan, rolesWith } from '../permissions';
 import { audit, notify, check, find, nextNumber, now, r2, r3, sum, uid } from '../core';
+import { activeReservedKg } from './inventory';
 import { poDisplayStatus, poLineReceivedKg } from './procurement';
 
 export interface GrnInput {
@@ -11,7 +12,7 @@ export interface GrnInput {
 }
 
 export function createGrn(db: Db, role: Role, input: GrnInput): GoodsReceipt {
-  assertCan(role, 'grn.create');
+  assertCan(db, role, 'grn.create');
   const po = find(db.pos, input.poId, 'PO');
   check(['Approved', 'Sent', 'Partially Received'].includes(poDisplayStatus(db, po)), 'Goods can only be received against an Approved/Sent PO with an open balance');
   check(input.freight >= 0, 'Freight cannot be negative');
@@ -37,7 +38,7 @@ export function createGrn(db: Db, role: Role, input: GrnInput): GoodsReceipt {
   };
   db.grns.push(grn);
   audit(db, role, 'grn', grn.id, 'create', undefined, grn);
-  notify(db, role, ['qc'], `${grn.number} is weighed in. Record the QC result`, `/grn/${grn.id}`);
+  notify(db, role, rolesWith(db, 'qc.record'), `${grn.number} is weighed in. Record the QC result`, `/grn/${grn.id}`);
   return grn;
 }
 
@@ -50,9 +51,9 @@ export interface QcInput {
 }
 
 export function recordQc(db: Db, role: Role, grnId: string, lineId: string, qc: QcInput) {
-  assertCan(role, 'qc.record');
+  assertCan(db, role, 'qc.record');
   const grn = find(db.grns, grnId, 'GRN');
-  check(grn.status !== 'Posted', 'QC cannot change after the GRN is posted');
+  check(grn.status !== 'Posted' && grn.status !== 'Cancelled', `QC cannot change after the GRN is ${grn.status.toLowerCase()}`);
   const line = find(grn.lines, lineId, 'GRN line');
   check([qc.acceptedKg, qc.rejectedKg, qc.heldKg].every((n) => n >= 0), 'Quantities cannot be negative');
   check(r3(qc.acceptedKg + qc.rejectedKg + qc.heldKg) === line.netKg, `Accepted + rejected + held must equal net ${line.netKg} kg`);
@@ -60,12 +61,30 @@ export function recordQc(db: Db, role: Role, grnId: string, lineId: string, qc: 
   line.qc = { ...qc, at: now() };
   if (grn.lines.every((l) => l.qc)) grn.status = 'Inspected';
   audit(db, role, 'grn', grnId, 'qc', before, line.qc);
-  if (grn.status === 'Inspected' && before === undefined) notify(db, role, ['warehouse'], `${grn.number} passed QC. Post it to stock`, `/grn/${grnId}`);
+  if (grn.status === 'Inspected' && before === undefined) notify(db, role, rolesWith(db, 'grn.post'), `${grn.number} passed QC. Post it to stock`, `/grn/${grnId}`);
+}
+
+/** Undoes a receipt entered wrongly, so the goods can be received again. Once posted, only while its stock is untouched and not invoiced. */
+export function cancelGrn(db: Db, role: Role, grnId: string, reason: string) {
+  assertCan(db, role, 'grn.post');
+  const grn = find(db.grns, grnId, 'GRN');
+  check(grn.status !== 'Cancelled', 'This GRN is already cancelled');
+  check(reason.trim(), 'A reason is required');
+  check(!db.invoices.some((i) => i.kind === 'purchase' && i.sourceId === grnId), `${grn.number} is already invoiced. Record a return to the supplier instead`);
+  for (const lot of db.lots.filter((l) => l.grnId === grnId)) {
+    const entries = db.ledger.filter((e) => e.lotId === lot.id);
+    check(entries.every((e) => e.movement === 'GRN'), `Stock of ${lot.code} has already been released, rejected or dispatched, so its receipt can't be cancelled`);
+    check(activeReservedKg(db, lot.id) === 0, `Stock of ${lot.code} is reserved for a sales order, so its receipt can't be cancelled`);
+    for (const e of entries) db.ledger.push({ id: uid(), at: now(), lotId: lot.id, bucket: e.bucket, inKg: 0, outKg: e.inKg, movement: 'GRN_CANCEL', sourceNo: grn.number });
+  }
+  const before = grn.status;
+  grn.status = 'Cancelled';
+  audit(db, role, 'grn', grnId, 'cancel', before, 'Cancelled', reason.trim());
 }
 
 /** Creates one lot per line, puts accepted kg into saleable stock and held kg on hold, and allocates freight by kg. */
 export function postGrn(db: Db, role: Role, grnId: string) {
-  assertCan(role, 'grn.post');
+  assertCan(db, role, 'grn.post');
   const grn = find(db.grns, grnId, 'GRN');
   check(grn.status === 'Inspected', 'Every line needs a QC result before posting');
   const po = find(db.pos, grn.poId, 'PO');
@@ -96,7 +115,7 @@ export function postGrn(db: Db, role: Role, grnId: string) {
   });
   grn.status = 'Posted';
   audit(db, role, 'grn', grnId, 'post', 'Inspected', 'Posted');
-  notify(db, role, ['accounts'], `${grn.number} is in stock. Enter the supplier's invoice`, `/grn/${grnId}`);
+  notify(db, role, rolesWith(db, 'invoice.purchase'), `${grn.number} is in stock. Enter the supplier's invoice`, `/grn/${grnId}`);
   const heldKg = sum(grn.lines.map((l) => l.qc!.heldKg));
-  if (heldKg > 0) notify(db, role, ['qc'], `${heldKg} kg from ${grn.number} is on QC hold. Release or reject it`, '/inventory');
+  if (heldKg > 0) notify(db, role, rolesWith(db, 'qc.record'), `${heldKg} kg from ${grn.number} is on QC hold. Release or reject it`, '/inventory');
 }

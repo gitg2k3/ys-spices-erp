@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>YS Spices module flows</title>
+<meta name="claude:search" content="Flow diagrams of the YS Spices ERP: one overview, then buying, stock, selling, dispatch, money, attendance, employees and visits, and masters and reports. Each module shows its steps, who does them and the rules to know. Red and white page with thick rounded boxes and arrows; a process map or user guide.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Besley:wght@700;800&family=Figtree:wght@400;500;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#1d0b08);--ink:light-dark(#240a06,#fdeee7);--soft:light-dark(#6b4a43,#d3b3a9);--red:light-dark(#e00000,#a80000);--line:light-dark(#e00000,#ff6a5c);--box:light-dark(#fff,#2b130e);--check:light-dark(#ffc52e,#ffc52e);--rule:light-dark(#efd9d3,#4a2820)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:16px}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 Figtree,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4.5vw,64px) max(5vw,16px)}
+.in{max-width:1240px;margin:auto}
+h1,h2{font-family:Besley,Rockwell,Georgia,serif;line-height:1.08;margin:0;text-wrap:balance}
+h1{font-size:clamp(34px,4.6vw,52px);font-weight:800}
+h2{font-size:clamp(27px,3vw,36px);font-weight:700}
+h3{font-size:18px;margin:0 0 4px}
+p{margin:0}
+a{color:inherit}
+a:focus-visible{outline:3px solid var(--check);outline-offset:3px}
+header{background:var(--red);color:#fff;--line:#fff;--box:#fff}
+header .in{display:grid;gap:28px clamp(28px,4vw,64px);align-items:center}
+header img{width:190px;height:auto;display:block;margin:0 0 26px -14px}
+header p{margin-top:16px;max-width:44ch;font-size:18px}
+nav{display:flex;gap:4px 26px;overflow-x:auto;padding:10px max(5vw,16px);border-bottom:1px solid var(--rule)}
+nav a{flex:none;padding:9px 0;font-weight:500;text-decoration:none}
+nav a:hover{text-decoration:underline}
+.key{display:flex;flex-wrap:wrap;gap:10px 28px;color:var(--soft);font-size:15px;padding-bottom:0}
+.key i{display:inline-block;width:30px;height:18px;border:2.5px solid var(--line);border-radius:6px;margin-right:9px;vertical-align:-3px}
+.key .check,li.check{background:var(--check)}
+.key .other{border-style:dashed}
+section+section .in{border-top:1px solid var(--rule);padding-top:clamp(28px,4.5vw,64px)}
+section.band{padding-bottom:0}
+section:last-of-type{padding-bottom:clamp(28px,4.5vw,64px)}
+.lede{margin:10px 0 26px;max-width:62ch;color:var(--soft)}
+.cols{display:grid;gap:26px clamp(28px,4vw,64px)}
+dl{margin:0;font-size:16px}
+dt{font-weight:700;margin-top:16px}dt:first-child{margin-top:0}
+dd{margin:2px 0 0}
+dd+dd{margin-top:9px}
+svg{display:block;width:100%;max-width:820px;height:auto;overflow:visible}
+svg rect{fill:var(--box);stroke:var(--line);stroke-width:2.5}
+svg .check rect{fill:var(--check)}svg .other rect{stroke-dasharray:6 4}
+svg path{fill:none;stroke:var(--line);stroke-width:2}
+svg marker path{fill:var(--line);stroke:none}
+svg text{fill:var(--ink);font-size:14px;text-anchor:middle}
+svg .t{font-size:16px;font-weight:700}
+svg .check text,header svg g text{fill:#240a06}
+svg .l{font-weight:500;paint-order:stroke;stroke:var(--bg);stroke-width:5px}
+header svg .l{fill:#fff;stroke:var(--red)}
+header svg a:hover rect{fill:#ffe9a8}
+ol{display:none;list-style:none;margin:0;padding:0}
+ol li{border:2.5px solid var(--line);border-radius:12px;padding:10px 14px;background:var(--box);line-height:1.35}
+ol li b{display:block}
+ol li.other{border-style:dashed}
+ol li.check,header ol li{color:#240a06}
+ol .to{border:0;background:none;padding:5px 14px;font-weight:500;font-size:15px}
+header ol .to{color:#fff}
+.ok{background:var(--check);color:#240a06}
+.three{display:grid;gap:24px clamp(24px,3vw,48px);margin-top:24px}
+@media(min-width:960px){header .in{grid-template-columns:minmax(0,5fr) minmax(0,8fr)}.cols{grid-template-columns:minmax(0,2fr) minmax(0,1fr)}.three{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media screen and (max-width:600px){svg{display:none}ol{display:block}}
+@media print{@page{margin:12mm}:root{color-scheme:light}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}nav{display:none}body{font-size:12pt}section .in,.ok .in,footer .in{break-inside:avoid}h2{break-after:avoid}svg{max-width:150mm}}
+</style>
+</head>
+<body>
+<header class="band"><div class="in">
+  <div>
+    <img src="data:image/webp;base64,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" alt="YS Spices, Sabse Tez">
+    <h1>How work moves through the YS Spices ERP</h1>
+    <p>Goods come in through buying, wait in stock, and leave through dispatch. Money follows the goods. Pick a box to see its steps.</p>
+  </div>
+  <div data-flow="overview"></div>
+</div></header>
+<nav aria-label="Modules">
+  <a href="#buying">Buying</a><a href="#stock">Stock</a><a href="#selling">Selling</a><a href="#dispatch">Dispatch</a><a href="#money">Money</a><a href="#attendance">Attendance</a><a href="#people">Employees and visits</a><a href="#masters">Masters and reports</a><a href="#approvals">Approvals</a>
+</nav>
+<div class="band key"><span><i></i>A step</span><span><i class="check"></i>A check or approval</span><span><i class="other"></i>Happens in another module</span></div>
+<main>
+<section class="band" id="buying"><div class="in">
+  <h2>Buying: ask, compare, order</h2>
+  <p class="lede">The purchase team asks several suppliers for rates and orders from the one with the best total cost.</p>
+  <div class="cols"><div data-flow="buying"></div><dl>
+    <dt>Who</dt><dd>Purchase Executive. The Purchase Manager can do every step and gives the approvals.</dd>
+    <dt>Where in the menu</dt><dd>Supplier Enquiries, Purchase Orders</dd>
+    <dt>Rules to know</dt>
+    <dd>The enquiry is optional. You can start with a new purchase order (PO).</dd>
+    <dd>Quotes are compared with freight included. An expired quote can't be ordered from.</dd>
+    <dd>“Mark as sent” only records it. Print the PO and send it yourself.</dd>
+  </dl></div>
+</div></section>
+<section class="band" id="stock"><div class="in">
+  <h2>Stock: only checked goods can be sold</h2>
+  <p class="lede">The warehouse weighs what arrives, quality control (QC) checks it, and accepted kilos go into stock.</p>
+  <div class="cols"><div data-flow="stock"></div><dl>
+    <dt>Who</dt><dd>The Warehouse Manager weighs and posts. The Quality Controller decides.</dd>
+    <dt>Where in the menu</dt><dd>Goods Receipts, Inventory</dd>
+    <dt>Rules to know</dt>
+    <dd>Each line received becomes a lot, which can be traced from supplier to customer.</dd>
+    <dd>Kilos rejected at the first check never enter stock.</dd>
+    <dd>A receipt can go over the ordered weight by 2% by default, not more.</dd>
+    <dd>Goods a customer returns also go on hold.</dd>
+  </dl></div>
+</div></section>
+<section class="band" id="selling"><div class="in">
+  <h2>Selling: from a customer to a confirmed order</h2>
+  <p class="lede">A new customer is approved and gets a quotation, and the accepted quotation becomes a sales order (SO).</p>
+  <div class="cols"><div data-flow="selling"></div><dl>
+    <dt>Who</dt><dd>Sales Executive for quotations and orders. The Sales Manager adds customers and approves orders.</dd>
+    <dt>Where in the menu</dt><dd>Quotations, Sales Orders</dd>
+    <dt>Rules to know</dt>
+    <dd>For an existing customer, start with a quotation or an order.</dd>
+    <dd>An expired quotation must be revised before it can become an order.</dd>
+    <dd>“Mark sent to customer” only records it. You send the quotation yourself.</dd>
+  </dl></div>
+</div></section>
+<section class="band" id="dispatch"><div class="in">
+  <h2>Dispatch: reserve first, then send</h2>
+  <p class="lede">Stock is reserved for an order before it leaves, so the same kilos are never promised twice.</p>
+  <div class="cols"><div data-flow="dispatch"></div><dl>
+    <dt>Who</dt><dd>Warehouse Manager. The Sales Manager can also reserve stock.</dd>
+    <dt>Where in the menu</dt><dd>Sales Orders, Dispatches</dd>
+    <dt>Rules to know</dt>
+    <dd>Only reserved kilos can leave.</dd>
+    <dd>Picking a lot by hand, not the oldest one, needs a reason.</dd>
+    <dd>One order can go out in several dispatches.</dd>
+  </dl></div>
+</div></section>
+<section class="band" id="money"><div class="in">
+  <h2>Money: bills follow the goods</h2>
+  <p class="lede">Accounts work from goods that have already moved. Paying, collecting and returns are three separate flows.</p>
+  <div class="cols"><div data-flow="money"></div><dl>
+    <dt>Who</dt><dd>Accounts Executive</dd>
+    <dt>Where in the menu</dt><dd>Invoices, Returns, Receipts &amp; Payments</dd>
+    <dt>Rules to know</dt>
+    <dd>If a supplier's bill doesn't match the PO rate or the accepted kilos, the Purchase Manager is told.</dd>
+    <dd>A customer return makes a credit note. A return to a supplier makes a debit note.</dd>
+    <dd>Overdue customer invoices show up as work for Accounts and Sales.</dd>
+  </dl></div>
+</div></section>
+<section class="band" id="attendance"><div class="in">
+  <h2>Attendance: each day is worked out for you</h2>
+  <p class="lede">Staff log in and out and ask for leave. The app works out each day from the shift, holidays and approved leave.</p>
+  <div class="cols"><div data-flow="attendance"></div><dl>
+    <dt>Who</dt><dd>All staff except the Auditor. The HR Manager decides.</dd>
+    <dt>Where in the menu</dt><dd>Attendance (office staff), Team attendance, Leave requests. All staff can also use the phone screen; field staff use only that and can't open the ERP. Both ask for a mobile number.</dd>
+    <dt>Rules to know</dt>
+    <dd>Nobody approves their own leave or corrects their own log in.</dd>
+    <dd>Everyone logs their own day. Only HR can log in for someone else, with a reason.</dd>
+    <dd>Less than 30 minutes of work in a day doesn't count.</dd>
+    <dd>On a night shift, a log in after midnight counts for the evening the shift began.</dd>
+  </dl></div>
+</div></section>
+<section class="band" id="people"><div class="in">
+  <h2>Employees and visits: from joining to leaving</h2>
+  <p class="lede">Managers look after each person's record, and plan visits for field staff. The last row is its own flow.</p>
+  <div class="cols"><div data-flow="people"></div><dl>
+    <dt>Who</dt><dd>HR Manager. Field staff complete their own visits.</dd>
+    <dt>Where in the menu</dt><dd>Employees, Field visits</dd>
+    <dt>Rules to know</dt>
+    <dd>Nobody can log in before their joining date or after their last working day.</dd>
+    <dd>Only the person a visit was given to can mark it done, with a photo and their location.</dd>
+    <dd>Travel is measured in straight lines, so the road distance is longer.</dd>
+  </dl></div>
+</div></section>
+<section class="band" id="masters"><div class="in">
+  <h2>Masters and reports: the lists behind every screen</h2>
+  <p class="lede">Every other screen picks from the masters. The work done there then shows up in the reports.</p>
+  <div class="cols"><div data-flow="masters"></div><dl>
+    <dt>Who</dt><dd>Purchase and Sales Managers edit. Accounts approve suppliers and customers. Everyone can read the reports.</dd>
+    <dt>Where in the menu</dt><dd>Suppliers, Customers, Products, Price lists, All masters, Reports, Audit Log</dd>
+    <dt>Rules to know</dt>
+    <dd>A supplier's or customer's own price is used before the general price.</dd>
+    <dd>The dashboard lists the work waiting for your role until it is done.</dd>
+  </dl></div>
+</div></section>
+</main>
+<div class="band ok" id="approvals"><div class="in">
+  <h2>Three things wait for an approval</h2>
+  <div class="three">
+    <div><h3>A purchase order</h3><p>When it is above ₹5,00,000, or what you owe the supplier would go over their credit limit. The Purchase Manager approves.</p></div>
+    <div><h3>A sales order</h3><p>When the customer would go over their credit limit, or a discount is above 5%. The Sales Manager approves.</p></div>
+    <div><h3>A supplier or customer</h3><p>When added, and again after every edit. Accounts approve. Until then they can't be put on a new order.</p></div>
+  </div>
+  <p style="margin-top:24px;max-width:70ch">A rejected order can be taken back to draft, changed and submitted again. The amounts and percentages here are the starting settings; the Owner can change them, and who may do what.</p>
+</div></div>
+<footer class="band"><div class="in">
+  <h2>This is still a prototype</h2>
+  <div class="three">
+    <div><h3>The sign-in is a demo</h3><p>People sign in with their mobile number and get their own role, but the code is shown on the screen. The roles guide the work; they don't protect it.</p></div>
+    <div><h3>Data stays in one browser</h3><p>What is entered on one device doesn't appear on another.</p></div>
+    <div><h3>The Owner can do every step</h3><p>The Auditor can see everything and change nothing.</p></div>
+  </div>
+</div></footer>
+<script>
+{
+// Boxes: [id, title, note, column, row, kind]. Arrows: [from, to, label, route, shift at start, shift at end].
+// Routes: none = straight; vh = down, then across; hv = across, then up or down; u = through the gap between rows.
+const FLOWS={
+overview:{alt:'Masters feed buying and selling. Goods go from buying to stock to dispatch, and both stock and dispatch lead to money.',
+ n:[['masters','Masters','Lists and prices',0,0],['selling','Selling','Quote to order',2,0],['buying','Buying','Enquiry to order',0,1],['stock','Stock','Receive and check',1,1],['dispatch','Dispatch','Reserve and send',2,1],['money','Money','Invoices, payments',1,2],['attendance','People','Runs on its own',0,2]],
+ e:[['masters','buying','suppliers'],['masters','selling','customers and prices'],['buying','stock','goods'],['stock','dispatch','kilos'],['selling','dispatch','orders'],['stock','money','supplier bill'],['dispatch','money','customer invoice','vh']]},
+buying:{alt:'From supplier enquiry to a purchase order marked as sent. Orders within the limits are approved at once; others wait for a manager.',
+ n:[['e','Supplier enquiry','Ask several suppliers',0,0],['q','Record quotes','Rates and freight',1,0],['c','Compare','Lowest total first',2,0],['d','Draft PO','From a quote, or new',2,1],['l','Within limits?','Checked on submit',1,1,'check'],['m','Manager approves','Or rejects',0,1,'check'],['a','Approved PO','Print it',1,2],['s','Mark as sent','Warehouse is told',2,2],['g','Goods receipt','When goods arrive',2,3,'other']],
+ e:[['e','q'],['q','c'],['c','d','order'],['d','l','submit'],['l','m','no'],['l','a','yes'],['m','a','approved','vh'],['a','s'],['s','g']]},
+stock:{alt:'Goods are weighed, checked and posted. Accepted kilos become saleable; held kilos wait until QC releases or rejects them.',
+ n:[['r','Goods receipt','Warehouse weighs in',0,0],['q','QC check','Accept, hold or reject',1,0,'check'],['p','Post to stock','Makes the lots',2,0],['h','On hold',"Can't be sold yet",1,1],['d','QC decides','Release or reject',0,1,'check'],['s','Saleable stock','Ready to reserve',2,1],['o','Out of stock','Not sold',0,2],['x','Dispatch','Reserved for orders',2,2,'other']],
+ e:[['r','q'],['q','p'],['p','s','accepted','',45,45],['p','h','held','u',-45,0],['h','d'],['d','s','released','u',45,-45],['d','o','rejected','',-45,-45],['s','x','','',45,45]]},
+selling:{alt:'From a new customer to a confirmed sales order. Orders within the credit and discount limits are confirmed at once; others wait for a manager.',
+ n:[['c','Add customer','With a credit limit',1,0],['a','Accounts approve','Before any order',2,0,'check'],['q','Quotation','Has a last valid date',2,1],['d','Draft SO','From a quote, or new',1,1],['w','Within limits?','Credit and discount',0,1,'check'],['m','Manager approves','Or rejects',0,2,'check'],['s','Confirmed SO','Warehouse is told',1,2],['x','Dispatch','Reserve and send',2,2,'other']],
+ e:[['c','a'],['a','q'],['q','d','accepted'],['d','w','submit'],['w','m','no','',-45,-45],['w','s','yes','u',45,0],['m','s','approved'],['s','x']]},
+dispatch:{alt:'A confirmed order gets stock reserved, then a dispatch. Posting it takes the kilos out of stock; then it is invoiced and marked delivered.',
+ n:[['s','Confirmed SO','From selling',0,0,'other'],['r','Reserve stock','Oldest lots first',1,0],['c','Create dispatch','Vehicle, lots, kilos',2,0],['p','Post dispatch','Stock goes down',2,1],['i','Customer invoice','Accounts are told',1,1,'other'],['d','Mark delivered','When it arrives',0,1]],
+ e:[['s','r'],['r','c'],['c','p'],['p','i'],['p','d','goods arrive','u']]},
+money:{alt:'Three flows: paying suppliers, collecting from customers, and returns that lower the balance of an invoice.',
+ n:[['r','Receipt posted','From stock',0,0,'other'],['b','Supplier invoice','Matched to PO and kg',1,0],['p','Record payment','Set against invoices',2,0],['d','Dispatch posted','From dispatch',0,1,'other'],['i','Customer invoice','GST and due date',1,1],['c','Record receipt','Set against invoices',2,1],['g','Goods returned','Pick the invoice',0,2],['n','Credit, debit note','Same GST as invoice',1,2],['l','Balance goes down','Stock changes too',2,2]],
+ e:[['r','b'],['b','p','due'],['d','i'],['i','c','due'],['g','n'],['n','l']]},
+attendance:{alt:'Log-ins and approved leave decide what a day counts as. Managers correct the days that look wrong.',
+ n:[['i','Log in','Location, selfie',0,0],['o','Log out','Hours are counted',1,0],['a','Ask for leave','Type and dates',0,1],['m','Manager decides','Yes, or no and why',1,1,'check'],['s','Status of the day','Present, leave, absent',2,0],['l','Days to look into','Late, absent, too short',2,2],['c','Manager corrects','With a reason',1,2,'check'],['t','Month summary','Download for Excel',0,2]],
+ e:[['i','o'],['o','s'],['a','m'],['m','s','approved','hv',0,-45],['s','l','looks wrong','',45,45],['l','c'],['c','t']]},
+people:{alt:'An employee goes from joining to active to leaving. Separately, a visit is planned, done and added to the travel report.',
+ n:[['a','Add employee','Shift and workplace',0,0],['j','Joining checklist','Papers, induction',1,0],['w','Active','Documents, letters',2,0],['x','Record exit','Last working day',2,1],['c','Exit checklist','Handover, keys, phone',1,1],['i','Inactive','History is kept',0,1],['p','Plan a visit','Person, place, date',0,2],['v','Log in and visit','Photo and location',1,2],['t','Travel report','Stops and km per day',2,2]],
+ e:[['a','j'],['j','w'],['w','x','leaves'],['x','c'],['c','i'],['p','v'],['v','t','done']]},
+masters:{alt:'Suppliers and customers need approval before use; products and prices do not. Daily work feeds the dashboard, reports and audit log.',
+ n:[['p','Supplier, customer','Added or edited',0,0],['a','Accounts approve','Or reject with reason',1,0,'check'],['i','Products, prices','No approval needed',0,1],['o','Used in daily work','Prices fill in',2,0],['d','Dashboard','Work waiting for you',0,2],['r','Reports','Stock, dues, margin',1,2],['l','Audit log','Who changed what',2,2]],
+ e:[['p','a'],['a','o','approved'],['i','o','','hv',0,-45],['o','d','','u',45,0],['o','r','','u',45,0],['o','l','','',45,45]]}
+};
+const W=192,H=64,G=76,V=58;
+for(const el of document.querySelectorAll('[data-flow]')){
+ const key=el.dataset.flow,f=FLOWS[key],at={};
+ f.n.forEach(([id,t,s,c,r])=>at[id]={t,c,r,x:2+c*(W+G)+W/2,y:2+r*(H+V)});
+ let bottom=Math.max(...f.n.map(n=>n[4]))*(H+V)+H+4;
+ const lines=f.e.map(([a,b,l='',route,da=0,db=0])=>{
+  const p=at[a],q=at[b],mid=y=>y+H/2;let d,x,y,left=0;
+  if(route==='vh'){const s=q.x<p.x?1:-1,end=q.x+s*(W/2+3);d=`M${p.x} ${p.y+H}V${mid(q.y)}H${end}`;x=(p.x+end)/2;y=mid(q.y)-9}
+  else if(route==='hv'){const s=q.x<p.x?-1:1,st=p.x+s*W/2;d=`M${st} ${mid(p.y)}H${q.x+db}V${q.r<p.r?q.y+H+3:q.y-3}`;x=(st+q.x+db)/2;y=mid(p.y)-9}
+  else if(route==='u'){const same=q.r===p.r,m=same?p.y+H+V/2:q.y-V/2;d=`M${p.x+da} ${p.y+H}V${m}H${q.x+db}V${same?q.y+H+3:q.y-3}`;x=(p.x+da+q.x+db)/2;y=m-7;bottom=Math.max(bottom,m+4)}
+  else if(p.r===q.r){const s=q.x<p.x?-1:1;d=`M${p.x+s*W/2} ${mid(p.y)}H${q.x-s*(W/2+3)}`;x=(p.x+q.x)/2;y=mid(p.y)-9}
+  else{d=`M${p.x+da} ${p.y+H}V${q.y-3}`;x=p.x+da+9;y=(p.y+H+q.y)/2+4;left=1}
+  return [`<path d="${d}" marker-end="url(#m-${key})"/>`,l&&`<text class="l" x="${x}" y="${y}"${left?' style="text-anchor:start"':''}>${l}</text>`]});
+ const wrap=(id,s)=>key==='overview'?`<a href="#${id}">${s}</a>`:s;
+ el.innerHTML=`<svg viewBox="0 0 ${3*W+2*G+4} ${bottom}" role="${key==='overview'?'group':'img'}" aria-label="${f.alt}"><defs><marker id="m-${key}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z"/></marker></defs>${lines.map(l=>l[0]).join('')}${f.n.map(([id,t,s,c,r,k=''])=>wrap(id,`<g class="${k}"><rect x="${at[id].x-W/2}" y="${at[id].y}" width="${W}" height="${H}" rx="12"/><text class="t" x="${at[id].x}" y="${at[id].y+27}">${t}</text><text x="${at[id].x}" y="${at[id].y+48}">${s}</text></g>`)).join('')}${lines.map(l=>l[1]).join('')}</svg>`
+ // On a phone the same flow is a list, top to bottom.
+ +`<ol>${f.n.map(([id,t,s,c,r,k=''],i)=>{const out=f.e.filter(e=>e[0]===id),next=f.n[i+1]?.[0];
+   return `<li class="${k}">${wrap(id,`<b>${t}</b>`)}${s}</li><li class="to">${out.length===1&&out[0][1]===next?`↓ ${out[0][2]||''}`:out.map(e=>`${e[2]?e[2][0].toUpperCase()+e[2].slice(1)+' → ':'→ '}${at[e[1]].t}`).join('<br>')||'&nbsp;'}</li>`}).join('')}</ol>`;
+}
+}
+</script>
+</body>
+</html>

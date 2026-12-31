@@ -1,5 +1,6 @@
-import type { Db, Invoice, InvoiceLine, Payment, Role } from '../types';
-import { assertCan } from '../permissions';
+import type { Db, GoodsReceipt, GrnLine, Invoice, InvoiceLine, Payment, Role } from '../types';
+import { assertCan, rolesWith } from '../permissions';
+import { heldOutcome } from './inventory';
 import { addDays, audit, notify, check, find, gstSplit, isIntraState, lineTaxable, nextNumber, r2, r3, sum, today, uid } from '../core';
 
 function totals(db: Db, partyState: string, lines: InvoiceLine[]) {
@@ -19,23 +20,38 @@ export interface PurchaseInvoiceInput {
   lines: { grnLineId: string; kg: number; rate: number }[];
 }
 
-/** Supplier invoice against a posted GRN, three-way matched against PO rate and GRN accepted kg. */
+/**
+ * Kg of a receipt line the supplier can still bill: accepted, plus what QC has released from hold since.
+ * The first invoice settles the accepted kg even when it bills fewer, so a short bill does not stay open for ever.
+ */
+export function billableKg(db: Db, grn: GoodsReceipt, line: GrnLine) {
+  if (grn.status !== 'Posted' || !line.qc) return 0;
+  const { acceptedKg } = line.qc;
+  const invoices = db.invoices.filter((i) => i.kind === 'purchase' && i.sourceId === grn.id);
+  const billed = sum(invoices.flatMap((i) => i.lines).filter((l) => l.lotId === line.lotId).map((l) => l.kg));
+  return r3(Math.max(0, acceptedKg + heldOutcome(db, line).released - (invoices.length ? Math.max(acceptedKg, billed) : 0)));
+}
+
+/** Supplier invoice against a posted GRN, three-way matched against PO rate and the kg to bill. A second one covers kg released from hold later. */
 export function createPurchaseInvoice(db: Db, role: Role, input: PurchaseInvoiceInput): Invoice {
-  assertCan(role, 'invoice.purchase');
+  assertCan(db, role, 'invoice.purchase');
   const grn = find(db.grns, input.grnId, 'GRN');
   check(grn.status === 'Posted', 'Only a posted GRN can be invoiced');
-  check(!db.invoices.some((i) => i.kind === 'purchase' && i.sourceId === grn.id), `${grn.number} is already invoiced`);
+  const isFirst = !db.invoices.some((i) => i.kind === 'purchase' && i.sourceId === grn.id);
+  check(isFirst || grn.lines.some((l) => billableKg(db, grn, l) > 0), `${grn.number} is already invoiced`);
+  check(input.lines.some((l) => l.kg > 0), 'Enter the kg invoiced for at least one line');
   check(input.supplierInvoiceNo.trim(), "Supplier's invoice number is required");
   const po = find(db.pos, grn.poId, 'PO');
   const supplier = find(db.parties, po.supplierId, 'Supplier');
   const issues: string[] = [];
-  const lines: InvoiceLine[] = input.lines.map((il) => {
+  const lines: InvoiceLine[] = input.lines.filter((il) => il.kg !== 0 || billableKg(db, grn, find(grn.lines, il.grnLineId, 'GRN line')) > 0).map((il) => {
     const gl = find(grn.lines, il.grnLineId, 'GRN line');
     const pol = find(po.lines, gl.poLineId, 'PO line');
     const item = find(db.items, gl.itemId, 'Item');
     const grade = find(db.grades, gl.gradeId, 'Grade');
     check(il.kg >= 0 && il.rate >= 0, 'Quantity and rate cannot be negative');
-    if (r3(il.kg) !== gl.qc!.acceptedKg) issues.push(`${item.name} ${grade.code}: invoiced ${il.kg} kg vs accepted ${gl.qc!.acceptedKg} kg`);
+    const due = billableKg(db, grn, gl);
+    if (r3(il.kg) !== due) issues.push(`${item.name} ${grade.code}: invoiced ${il.kg} kg vs accepted ${due} kg`);
     if (r2(il.rate) !== pol.rate) issues.push(`${item.name} ${grade.code}: invoice rate ₹${il.rate} vs PO rate ₹${pol.rate}`);
     return { itemName: item.name, gradeName: grade.name, hsn: item.hsn, kg: r3(il.kg), rate: r2(il.rate), discountPct: pol.discountPct, taxable: lineTaxable(il.kg, il.rate, pol.discountPct), gstPct: item.gstPct, lotId: gl.lotId };
   });
@@ -55,13 +71,13 @@ export function createPurchaseInvoice(db: Db, role: Role, input: PurchaseInvoice
   };
   db.invoices.push(inv);
   audit(db, role, 'invoice', inv.id, 'post', undefined, inv);
-  if (inv.matchIssues.length) notify(db, role, ['purchase_mgr'], `${inv.number} does not match its PO/GRN. Check with the supplier`, `/invoices/${inv.id}`);
+  if (inv.matchIssues.length) notify(db, role, rolesWith(db, 'po.approve'), `${inv.number} does not match its PO/GRN. Check with the supplier`, `/invoices/${inv.id}`);
   return inv;
 }
 
 /** Customer invoice for a posted dispatch. Rates come from the SO; item, tax and lot cost are snapshotted. */
 export function createSalesInvoice(db: Db, role: Role, dispatchId: string, date: string): Invoice {
-  assertCan(role, 'invoice.sales');
+  assertCan(db, role, 'invoice.sales');
   const d = find(db.dispatches, dispatchId, 'Dispatch');
   check(d.status === 'Dispatched' || d.status === 'Delivered', 'Only a posted dispatch can be invoiced');
   check(!db.invoices.some((i) => i.kind === 'sales' && i.sourceId === d.id), `${d.number} is already invoiced`);
@@ -90,20 +106,28 @@ export function createSalesInvoice(db: Db, role: Role, dispatchId: string, date:
   };
   db.invoices.push(inv);
   audit(db, role, 'invoice', inv.id, 'post', undefined, inv);
-  notify(db, role, ['sales_exec', 'accounts'], `${inv.number} is raised, due ${inv.dueDate}. Follow up for payment`, `/invoices/${inv.id}`);
+  notify(db, role, rolesWith(db, 'payment.record', 'so.create'), `${inv.number} is raised, due ${inv.dueDate}. Follow up for payment`, `/invoices/${inv.id}`);
   return inv;
 }
 
 export const invoicePaid = (db: Db, inv: Invoice) =>
   r2(sum(db.payments.flatMap((p) => p.allocations).filter((a) => a.invoiceId === inv.id).map((a) => a.amount)));
 
-export const invoiceOutstanding = (db: Db, inv: Invoice) => r2(inv.total - invoicePaid(db, inv));
+/** Credit or debit notes against the invoice. */
+export const invoiceReturned = (db: Db, inv: Invoice) => r2(sum(db.returns.filter((n) => n.invoiceId === inv.id).map((n) => n.total)));
+
+export const lineReturnedKg = (db: Db, invoiceId: string, line: number) =>
+  r3(sum(db.returns.filter((n) => n.invoiceId === invoiceId).flatMap((n) => n.lines).filter((l) => l.invoiceLine === line).map((l) => l.kg)));
+
+/** Goes below 0 when goods come back after the invoice was paid: that credit belongs to the party. */
+export const invoiceOutstanding = (db: Db, inv: Invoice) => r2(inv.total - invoicePaid(db, inv) - invoiceReturned(db, inv));
 
 export function invoiceStatus(db: Db, inv: Invoice, asOf = today()) {
   const out = invoiceOutstanding(db, inv);
-  if (out <= 0) return 'Paid';
+  const paid = invoicePaid(db, inv);
+  if (out <= 0) return paid === 0 && invoiceReturned(db, inv) > 0 ? 'Returned' : 'Paid';
   if (inv.dueDate < asOf) return 'Overdue';
-  return out < inv.total ? 'Partially Paid' : 'Posted';
+  return paid > 0 ? 'Partially Paid' : 'Posted';
 }
 
 export const paymentUnallocated = (p: Payment) => r2(p.amount - sum(p.allocations.map((a) => a.amount)));
@@ -119,10 +143,12 @@ export interface PaymentInput {
 }
 
 export function recordPayment(db: Db, role: Role, input: PaymentInput): Payment {
-  assertCan(role, 'payment.record');
+  assertCan(db, role, 'payment.record');
   const party = find(db.parties, input.partyId, 'Party');
   check(party.kind === (input.direction === 'in' ? 'customer' : 'supplier'), input.direction === 'in' ? 'Receipts come from customers' : 'Payments go to suppliers');
   check(input.amount > 0, 'Amount must be more than 0');
+  const method = (db.codes?.methods ?? []).find((m) => m.name === input.method);
+  check(!method?.needsReference || input.reference.trim(), `${input.method} needs a reference number`);
   const p: Payment = {
     id: uid(),
     number: nextNumber(db, input.direction === 'in' ? 'RCPT' : 'PAY', input.date),
@@ -141,7 +167,7 @@ export function recordPayment(db: Db, role: Role, input: PaymentInput): Payment 
 }
 
 export function allocatePayment(db: Db, role: Role, paymentId: string, invoiceId: string, amount: number) {
-  assertCan(role, 'payment.record');
+  assertCan(db, role, 'payment.record');
   const p = find(db.payments, paymentId, 'Payment');
   const inv = find(db.invoices, invoiceId, 'Invoice');
   check(inv.partyId === p.partyId, 'Invoice belongs to a different party');

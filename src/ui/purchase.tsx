@@ -1,347 +1,566 @@
-import { useState } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Banner } from '@astryxdesign/core/Banner';
-import { Button } from '@astryxdesign/core/Button';
-import { Card } from '@astryxdesign/core/Card';
-
-import { EmptyState } from '@astryxdesign/core/EmptyState';
-import { FormLayout } from '@astryxdesign/core/FormLayout';
-import { Grid } from '@astryxdesign/core/Grid';
-import { Heading } from '@astryxdesign/core/Heading';
-import { HStack } from '@astryxdesign/core/HStack';
-import { Link } from '@astryxdesign/core/Link';
-import { NumberInput } from '@astryxdesign/core/NumberInput';
-import { Text } from '@astryxdesign/core/Text';
-import { TextInput } from '@astryxdesign/core/TextInput';
-import { VStack } from '@astryxdesign/core/VStack';
+import { defineComponent, shallowRef } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import { Alert } from 'frappe-ui';
 import { useDb } from '../domain/store';
-import { docTaxable, r3, today, type LineInput } from '../domain/core';
-import { approvePo, cancelOrClosePo, poDisplayStatus, poLineReceivedKg, rejectPo, savePo, sendPo, submitPo } from '../domain/services/procurement';
-import { createGrn, postGrn, recordQc } from '../domain/services/receiving';
-import { createPurchaseInvoice } from '../domain/services/finance';
-import type { GoodsReceipt, GrnLine } from '../domain/types';
-import { Block, DataTable, DateField, Facts, LineEditor, Page, PartySelect, StatusLabel, blankLine, inr, kg, useAction, useCan, useItemGrade, usePartyName, useReasonDialog } from './shared';
+import { docTaxable, r3, sum, today, type LineInput } from '../domain/core';
+import { approvePo, cancelOrClosePo, defaultShipping, poDisplayStatus, poLineReceivedKg, rejectPo, revisePo, savePo, sendPo, submitPo } from '../domain/services/procurement';
+import { cancelGrn, createGrn, postGrn, recordQc } from '../domain/services/receiving';
+import { billableKg, createPurchaseInvoice } from '../domain/services/finance';
+import type { GoodsReceipt, GrnLine, PoShipping } from '../domain/types';
+import { roleLabel } from '../domain/permissions';
+import {
+  Button, Block,
+  CreateMenu,
+  DataTable,
+  DateField,
+  Facts,
+  LineEditor,
+  Page,
+  PartySelect,
+  StatusLabel,
+  docLink,
+  blankLine,
+  inr,
+  kg,
+  termsFacts,
+  TradeTermsFields,
+  useAction,
+  useCan,
+  useItemGrade,
+  usePartyName,
+  useReasonDialog,
+  useRole,
+  TextField,
+  NumberField,
+  EmptyState,
+} from './shared';
 import { ACTION_HELP, FIELD_HELP } from './help';
+import { DocConnections } from './connections';
 
 const entered = (l: { qty: number; unit: string; bagKg?: number }) => `${l.qty} ${l.unit}${l.unit === 'bag' ? ` × ${l.bagKg} kg` : ''}`;
 
-export function PoList() {
+export const PoList = defineComponent(() => () => {
   const db = useDb();
   const party = usePartyName();
   return (
-    <Page title="Purchase Orders" actions={useCan('po.create') && <Button label="New purchase order" tooltip={ACTION_HELP['New purchase order']} variant="primary" href="#/purchase/new" />}>
+    <Page title="Purchase Orders" actions={useCan('po.create') && <Button label="New purchase order" tooltip={ACTION_HELP['New purchase order']} variant="solid" route="/purchase/new" />}>
       <DataTable
         columns={['PO', 'Supplier', 'Order date', 'Expected', 'Value (taxable)', 'Status']}
+        hasSearch
+        empty="No purchase orders yet"
+        emptyHint="Create one with New purchase order; it starts as a draft."
         rows={[...db.pos].reverse().map((po) => ({
           key: po.id,
-          cells: [<Link href={`#/purchase/${po.id}`}>{po.number}</Link>, party(po.supplierId), po.orderDate, po.expectedDate, inr(docTaxable(po.lines)), <StatusLabel status={poDisplayStatus(db, po)} />],
+          cells: [
+            <a class="text-ink-blue-link hover:underline" href={`#/purchase/${po.id}`}>
+              {po.number}
+            </a>,
+            party(po.supplierId),
+            po.orderDate,
+            po.expectedDate,
+            inr(docTaxable(po.lines)),
+            <StatusLabel status={poDisplayStatus(db, po)} />,
+          ],
         }))}
       />
     </Page>
   );
-}
+});
 
-export function PoForm() {
-  const { id } = useParams();
+export const PoForm = defineComponent(() => {
+  const { id } = useRoute().params as Record<string, string | undefined>;
   const db = useDb();
-  const nav = useNavigate();
-  const { run, alert } = useAction();
   const po = id ? db.pos.find((p) => p.id === id) : undefined;
-  const [supplierId, setSupplier] = useState(po?.supplierId ?? '');
-  const [orderDate, setOrderDate] = useState(po?.orderDate ?? today());
-  const [expectedDate, setExpected] = useState(po?.expectedDate ?? today());
-  const [remarks, setRemarks] = useState(po?.remarks ?? '');
-  const [lines, setLines] = useState<LineInput[]>(po?.lines.map((l) => ({ ...l })) ?? [blankLine()]);
-  const save = () => {
-    const saved = run((d, role) => savePo(d, role, { supplierId, orderDate, expectedDate, remarks, lines }, id));
-    if (saved) nav(`/purchase/${saved.id}`);
-  };
-  return (
-    <Page title={po ? `Edit ${po.number}` : 'New purchase order'} actions={<><Button label="Cancel" tooltip={ACTION_HELP['Cancel']} variant="ghost" onClick={() => nav(-1)} /><Button label="Save draft" tooltip={ACTION_HELP['Save draft']} variant="primary" onClick={save} /></>}>
-      {alert}
-      <Grid columns={{ minWidth: 220, max: 4 }} gap={4}>
-        <PartySelect kind="supplier" value={supplierId} onChange={setSupplier} />
-        <DateField label="Order date" value={orderDate} onChange={setOrderDate} />
-        <DateField label="Expected delivery" labelTooltip={FIELD_HELP['Expected delivery']} value={expectedDate} onChange={setExpected} />
-        <TextInput label="Remarks / quality terms" labelTooltip={FIELD_HELP['Remarks / quality terms']} isOptional value={remarks} onChange={setRemarks} />
-      </Grid>
-      <Block title="Lines">
-        <LineEditor lines={lines} onChange={setLines} />
-      </Block>
-    </Page>
-  );
-}
-
-export function PoDetail() {
-  const { id } = useParams();
-  const db = useDb();
-  const party = usePartyName();
-  const ig = useItemGrade();
+  const role = useRole();
+  const router = useRouter();
   const { run, alert } = useAction();
-  const reason = useReasonDialog();
-  const canCreate = useCan('po.create');
-  const canApprove = useCan('po.approve');
-  const canSend = useCan('po.send');
-  const canReceive = useCan('grn.create');
-  const po = db.pos.find((p) => p.id === id);
-  if (!po) return <EmptyState title="PO not found" />;
-  const status = poDisplayStatus(db, po);
-  const grns = db.grns.filter((g) => g.poId === po.id);
-  const open = ['Draft', 'Submitted', 'Approved', 'Sent', 'Partially Received'].includes(status);
-  return (
-    <Page
-      title={po.number}
-      status={status}
-      subtitle={party(po.supplierId)}
-      actions={
-        <>
-          {po.status === 'Draft' && canCreate && <><Button label="Edit" tooltip={ACTION_HELP['Edit']} href={`#/purchase/${po.id}/edit`} /><Button label="Submit" tooltip={ACTION_HELP['Submit']} variant="primary" onClick={() => run((d, r) => submitPo(d, r, po.id))} /></>}
-          {po.status === 'Submitted' && canApprove && <><Button label="Reject" tooltip={ACTION_HELP['Reject']} variant="destructive" onClick={() => reason.ask('Reject this PO', (why) => run((d, r) => rejectPo(d, r, po.id, why)))} /><Button label="Approve" tooltip={ACTION_HELP['Approve']} variant="primary" onClick={() => run((d, r) => approvePo(d, r, po.id))} /></>}
-          {po.status === 'Approved' && canSend && <Button label="Mark sent to supplier" tooltip={ACTION_HELP['Mark sent to supplier']} variant="primary" onClick={() => run((d, r) => sendPo(d, r, po.id))} />}
-          {['Approved', 'Sent', 'Partially Received'].includes(status) && canReceive && <Button label="Receive goods" tooltip={ACTION_HELP['Receive goods']} variant="primary" href={`#/grn/new?po=${po.id}`} />}
-          {open && canApprove && (
-            <Button
-              label={status === 'Partially Received' ? 'Close balance' : 'Cancel PO'}
-              variant="ghost"
-              onClick={() => reason.ask(status === 'Partially Received' ? 'Close the open balance' : 'Cancel this PO', (why) => run((d, r) => cancelOrClosePo(d, r, po.id, why)))}
+  const supplierId = shallowRef(po?.supplierId ?? '');
+  const orderDate = shallowRef(po?.orderDate ?? today());
+  const expectedDate = shallowRef(po?.expectedDate ?? today());
+  const remarks = shallowRef(po?.remarks ?? '');
+  const lines = shallowRef<LineInput[]>(po?.lines.map((l) => ({ ...l })) ?? [blankLine()]);
+  const shipping = shallowRef<PoShipping>(po?.shipping ?? defaultShipping(db, '', today(), roleLabel(db, role)));
+  return () => {
+    const { id } = useRoute().params as Record<string, string | undefined>;
+    const db = useDb();
+    const po = id ? db.pos.find((p) => p.id === id) : undefined;
+    const ship = (patch: Partial<PoShipping>) => (shipping.value = { ...shipping.value, ...patch });
+    const supplier = db.parties.find((p) => p.id === supplierId.value);
+    // Picking a supplier fills ship-from and payment terms, but never overwrites what was typed.
+    const pickSupplier = (sid: string) => {
+      supplierId.value = sid;
+      const d = defaultShipping(db, sid, orderDate.value);
+      ship({ shipFrom: shipping.value.shipFrom || d.shipFrom, terms: shipping.value.terms || d.terms });
+    };
+    const save = () => {
+      const saved = run((d, role) =>
+        savePo(d, role, { supplierId: supplierId.value, orderDate: orderDate.value, expectedDate: expectedDate.value, remarks: remarks.value, lines: lines.value, shipping: shipping.value }, id),
+      );
+      if (saved) router.push(`/purchase/${saved.id}`);
+    };
+    return (
+      <Page
+        title={po ? `Edit ${po.number}` : 'New purchase order'}
+        actions={
+          <>
+            <Button label="Cancel" tooltip={ACTION_HELP['Cancel']} onClick={() => router.back()} variant="ghost" />
+            <Button label="Save draft" tooltip={ACTION_HELP['Save draft']} onClick={save} variant="solid" />
+          </>
+        }>
+        {alert()}
+        <Block title="Supplier">
+          <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <PartySelect kind="supplier" value={supplierId.value} onChange={pickSupplier} />
+            <TextField label="Remarks / quality terms" labelTooltip={FIELD_HELP['Remarks / quality terms']} isOptional value={remarks.value} onChange={(v) => (remarks.value = v)} />
+          </div>
+          {supplier && (
+            <Facts
+              items={[
+                ['GSTIN', supplier.gstin || '—'],
+                ['Address', [supplier.address, supplier.city, supplier.state, supplier.pincode].filter(Boolean).join(', ')],
+                ['Contact', [supplier.contactName, supplier.phone, supplier.email].filter(Boolean).join(' · ') || '—'],
+                ['Credit terms', `${supplier.termsDays} days`],
+              ]}
             />
           )}
-        </>
-      }>
-      {alert}
-      {reason.element}
-      {po.status === 'Submitted' && po.approvalReasons.length > 0 && <Banner status="warning" title="Waiting for approval" description={po.approvalReasons.join('. ')} />}
-      <Facts items={[['Order date', po.orderDate], ['Expected', po.expectedDate], ['Value (taxable)', inr(docTaxable(po.lines))], ['Remarks', po.remarks || '—']]} />
-      <Block title="Lines">
-        <DataTable
-          columns={['Item / grade', 'Entered', 'Ordered', 'Received (net)', 'Balance', 'Rate ₹/kg', 'Disc %']}
-          rows={po.lines.map((l) => {
-            const rec = poLineReceivedKg(db, l.id);
-            return { key: l.id, cells: [ig(l.itemId, l.gradeId), entered(l), kg(l.baseKg), kg(rec), kg(r3(Math.max(0, l.baseKg - rec))), inr(l.rate), l.discountPct] };
-          })}
+        </Block>
+        <TradeTermsFields
+          value={shipping.value}
+          onChange={(v) => (shipping.value = v)}
+          dates={
+            <>
+              <DateField label="PO date" value={orderDate.value} onChange={(v) => (orderDate.value = v)} />
+              <DateField label="Delivery date" labelTooltip={FIELD_HELP['Expected delivery']} value={expectedDate.value} onChange={(v) => (expectedDate.value = v)} />
+            </>
+          }
         />
-      </Block>
-      <Block title="Goods receipts">
-        <DataTable
-          columns={['GRN', 'Received', 'Net kg', 'Status']}
-          empty="Nothing received yet"
-          rows={grns.map((g) => ({ key: g.id, cells: [<Link href={`#/grn/${g.id}`}>{g.number}</Link>, g.receivedAt.slice(0, 10), kg(g.lines.reduce((a, l) => a + l.netKg, 0)), <StatusLabel status={g.status} />] }))}
-        />
-      </Block>
-    </Page>
-  );
-}
+        <Block title="Lines">
+          <LineEditor lines={lines.value} onChange={(v) => (lines.value = v)} priceKind="buying" partyId={supplierId.value} />
+        </Block>
+        <Block title="People & charges">
+          <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <TextField label="Requisitioner" labelTooltip={FIELD_HELP['Requisitioner']} value={shipping.value.requisitioner} onChange={(v) => ship({ requisitioner: v })} />
+            <TextField label="Ship-to attention" labelTooltip={FIELD_HELP['Ship-to attention']} isOptional value={shipping.value.shipToAttn} onChange={(v) => ship({ shipToAttn: v })} />
+            <NumberField label="S&H" labelTooltip={FIELD_HELP['S&H']} units="₹" min={0} step={0.01} value={shipping.value.charges} onChange={(v) => ship({ charges: v })} />
+            <NumberField
+              label="Other charges"
+              labelTooltip={FIELD_HELP['Other charges']}
+              units="₹"
+              min={0}
+              step={0.01}
+              value={shipping.value.otherCharges}
+              onChange={(v) => ship({ otherCharges: v })}
+            />
+          </div>
+        </Block>
+      </Page>
+    );
+  };
+});
 
-export function GrnList() {
+export const PoDetail = defineComponent(() => {
+  const { run, alert } = useAction();
+  const reason = useReasonDialog();
+  return () => {
+    const { id } = useRoute().params as Record<string, string | undefined>;
+    const db = useDb();
+    const party = usePartyName();
+    const ig = useItemGrade();
+    const canCreate = useCan('po.create');
+    const canApprove = useCan('po.approve');
+    const canSend = useCan('po.send');
+    const canReceive = useCan('grn.create');
+    const po = db.pos.find((p) => p.id === id);
+    if (!po) return <EmptyState title="PO not found" />;
+    const status = poDisplayStatus(db, po);
+    const grns = db.grns.filter((g) => g.poId === po.id);
+    const open = ['Draft', 'Submitted', 'Approved', 'Sent', 'Partially Received'].includes(status);
+    return (
+      <Page
+        title={po.number}
+        status={status}
+        subtitle={party(po.supplierId)}
+        actions={
+          <>
+            <Button label="Print PO" tooltip={ACTION_HELP['Print PO']} route={`/purchase/${po.id}/print`} />
+            {po.status === 'Draft' && canCreate && (
+              <>
+                <Button label="Edit" tooltip={ACTION_HELP['Edit']} route={`/purchase/${po.id}/edit`} />
+                <Button label="Submit" tooltip={ACTION_HELP['Submit']} onClick={() => run((d, r) => submitPo(d, r, po.id))} variant="solid" />
+              </>
+            )}
+            {po.status === 'Rejected' && canCreate && <Button label="Revise" tooltip={ACTION_HELP['Revise']} onClick={() => run((d, r) => revisePo(d, r, po.id))} variant="solid" />}
+            {po.status === 'Submitted' && canApprove && (
+              <>
+                <Button label="Reject" tooltip={ACTION_HELP['Reject']} onClick={() => reason.ask('Reject this PO', (why) => run((d, r) => rejectPo(d, r, po.id, why)))} theme="red" />
+                <Button label="Approve" tooltip={ACTION_HELP['Approve']} onClick={() => run((d, r) => approvePo(d, r, po.id))} variant="solid" />
+              </>
+            )}
+            {po.status === 'Approved' && canSend && (
+              <Button label="Mark sent to supplier" tooltip={ACTION_HELP['Mark sent to supplier']} onClick={() => run((d, r) => sendPo(d, r, po.id))} variant="solid" />
+            )}
+            {open && canApprove && (
+              <Button
+                label={status === 'Partially Received' ? 'Close balance' : 'Cancel PO'}
+                onClick={() => reason.ask(status === 'Partially Received' ? 'Close the open balance' : 'Cancel this PO', (why) => run((d, r) => cancelOrClosePo(d, r, po.id, why)))}
+                variant="ghost"
+              />
+            )}
+            <CreateMenu options={['Approved', 'Sent', 'Partially Received'].includes(status) && canReceive ? [{ label: 'Goods receipt', route: `/grn/new?po=${po.id}` }] : []} />
+          </>
+        }>
+        {alert()}
+        {reason.element()}
+        {po.status === 'Submitted' && po.approvalReasons.length > 0 && <Alert theme="amber" title="Waiting for approval" description={po.approvalReasons.join('. ')} />}
+        <Facts
+          items={[
+            ['PO date', po.orderDate],
+            ['Delivery date', po.expectedDate],
+            ['Value (taxable)', inr(docTaxable(po.lines))],
+            ['Remarks', po.remarks || '—'],
+            ...(po.shipping ? termsFacts(po.shipping) : []),
+          ]}
+        />
+        <Block title="Lines">
+          <DataTable
+            columns={['Item / grade', 'Entered', 'Ordered', 'Received, less rejected', 'Balance', 'Rate ₹/kg', 'Disc %']}
+            rows={po.lines.map((l) => {
+              const rec = poLineReceivedKg(db, l.id);
+              return { key: l.id, cells: [ig(l.itemId, l.gradeId), entered(l), kg(l.baseKg), kg(rec), kg(r3(Math.max(0, l.baseKg - rec))), inr(l.rate), l.discountPct] };
+            })}
+          />
+        </Block>
+        <Block title="Goods receipts">
+          <DataTable
+            columns={['GRN', 'Received', 'Net kg', 'Status']}
+            empty="Nothing received yet"
+            rows={grns.map((g) => ({
+              key: g.id,
+              cells: [
+                <a class="text-ink-blue-link hover:underline" href={`#/grn/${g.id}`}>
+                  {g.number}
+                </a>,
+                g.receivedAt.slice(0, 10),
+                kg(g.lines.reduce((a, l) => a + l.netKg, 0)),
+                <StatusLabel status={g.status} />,
+              ],
+            }))}
+          />
+        </Block>
+        <DocConnections poId={po.id} self={po.id} />
+      </Page>
+    );
+  };
+});
+
+export const GrnList = defineComponent(() => () => {
   const db = useDb();
   const party = usePartyName();
   return (
     <Page title="Goods Receipts" subtitle="Receive goods from an approved or sent purchase order.">
       <DataTable
         columns={['GRN', 'PO', 'Supplier', 'Received', 'Net kg', 'Status']}
+        hasSearch
+        empty="No goods received yet"
+        emptyHint="Open an approved or sent PO and choose Receive goods when the truck arrives."
         rows={[...db.grns].reverse().map((g) => {
           const po = db.pos.find((p) => p.id === g.poId)!;
           return {
             key: g.id,
-            cells: [<Link href={`#/grn/${g.id}`}>{g.number}</Link>, <Link href={`#/purchase/${po.id}`}>{po.number}</Link>, party(po.supplierId), g.receivedAt.slice(0, 10), kg(g.lines.reduce((a, l) => a + l.netKg, 0)), <StatusLabel status={g.status} />],
+            cells: [
+              <a class="text-ink-blue-link hover:underline" href={`#/grn/${g.id}`}>
+                {g.number}
+              </a>,
+              <a class="text-ink-blue-link hover:underline" href={`#/purchase/${po.id}`}>
+                {po.number}
+              </a>,
+              party(po.supplierId),
+              g.receivedAt.slice(0, 10),
+              kg(g.lines.reduce((a, l) => a + l.netKg, 0)),
+              <StatusLabel status={g.status} />,
+            ],
           };
         })}
       />
     </Page>
   );
-}
+});
 
-export function GrnNew() {
-  const [params] = useSearchParams();
+export const GrnNew = defineComponent(() => {
+  const route = useRoute();
   const db = useDb();
-  const nav = useNavigate();
-  const ig = useItemGrade();
+  const po = db.pos.find((p) => p.id === route.query.po);
+    const router = useRouter();
   const { run, alert } = useAction();
-  const po = db.pos.find((p) => p.id === params.get('po'));
-  const [receivedAt, setReceivedAt] = useState(today());
-  const [freight, setFreight] = useState(0);
-  const [rows, setRows] = useState(() => (po?.lines ?? []).map((l) => ({ poLineId: l.id, grossKg: 0, tareKg: 0, packages: 0, supplierLot: '' })));
-  if (!po) return <EmptyState title="Choose a purchase order" description='Open an approved purchase order and choose "Receive goods".' />;
-  const set = (i: number, patch: Partial<(typeof rows)[number]>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
-  const save = () => {
-    const g = run((d, role) => createGrn(d, role, { poId: po.id, receivedAt, freight, lines: rows }));
-    if (g) nav(`/grn/${g.id}`);
+  const receivedAt = shallowRef(today());
+  const freight = shallowRef(0);
+  const rows = shallowRef((po?.lines ?? []).map((l) => ({ poLineId: l.id, grossKg: 0, tareKg: 0, packages: 0, supplierLot: '' })));
+  return () => {
+    const db = useDb();
+    const ig = useItemGrade();
+    const po = db.pos.find((p) => p.id === route.query.po);
+    if (!po) return <EmptyState title="Choose a purchase order" description='Open an approved purchase order and choose "Receive goods".' />;
+    const set = (i: number, patch: Partial<(typeof rows.value)[number]>) => (rows.value = rows.value.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+    const save = () => {
+      const g = run((d, role) => createGrn(d, role, { poId: po.id, receivedAt: receivedAt.value, freight: freight.value, lines: rows.value }));
+      if (g) router.push(`/grn/${g.id}`);
+    };
+    return (
+      <Page
+        title="Receive goods"
+        subtitle={`Against ${po.number}`}
+        actions={
+          <>
+            <Button label="Cancel" tooltip={ACTION_HELP['Cancel']} onClick={() => router.back()} variant="ghost" />
+            <Button label="Create GRN" tooltip={ACTION_HELP['Create GRN']} onClick={save} variant="solid" />
+          </>
+        }>
+        {alert()}
+        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <DateField label="Received on" value={receivedAt.value} onChange={(v) => (receivedAt.value = v)} />
+          <NumberField
+            label="Freight / unloading"
+            labelTooltip={FIELD_HELP['Freight / unloading']}
+            units="₹"
+            description="Spread over the lots by kg"
+            value={freight.value}
+            min={0}
+            onChange={(v) => (freight.value = v)}
+          />
+        </div>
+        <Block title="Weighment">
+          <DataTable
+            columns={['Item / grade', 'Open balance', 'Gross kg', 'Tare kg', 'Net kg', 'Packages', 'Supplier lot']}
+            rows={po.lines.map((l, i) => ({
+              key: l.id,
+              cells: [
+                ig(l.itemId, l.gradeId),
+                kg(r3(Math.max(0, l.baseKg - poLineReceivedKg(db, l.id)))),
+                <NumberField label="Gross kg" isLabelHidden width={110} min={0} step={0.001} value={rows.value[i].grossKg} onChange={(v) => set(i, { grossKg: v })} />,
+                <NumberField label="Tare kg" isLabelHidden width={100} min={0} step={0.001} value={rows.value[i].tareKg} onChange={(v) => set(i, { tareKg: v })} />,
+                kg(r3(rows.value[i].grossKg - rows.value[i].tareKg)),
+                <NumberField label="Packages" isLabelHidden width={90} min={0} isIntegerOnly value={rows.value[i].packages} onChange={(v) => set(i, { packages: v })} />,
+                <TextField label="Supplier lot" isLabelHidden width={130} value={rows.value[i].supplierLot} onChange={(v) => set(i, { supplierLot: v })} />,
+              ],
+            }))}
+          />
+        </Block>
+      </Page>
+    );
   };
-  return (
-    <Page title="Receive goods" subtitle={`Against ${po.number}`} actions={<><Button label="Cancel" tooltip={ACTION_HELP['Cancel']} variant="ghost" onClick={() => nav(-1)} /><Button label="Create GRN" tooltip={ACTION_HELP['Create GRN']} variant="primary" onClick={save} /></>}>
-      {alert}
-      <Grid columns={{ minWidth: 220, max: 3 }} gap={4}>
-        <DateField label="Received on" value={receivedAt} onChange={setReceivedAt} />
-        <NumberInput label="Freight / unloading" labelTooltip={FIELD_HELP['Freight / unloading']} units="₹" description="Spread over the lots by kg" value={freight} min={0} onChange={setFreight} />
-      </Grid>
-      <Block title="Weighment">
+});
+
+const QcForm = defineComponent((props: { grn: GoodsReceipt; line: GrnLine }) => {
+  const { run, alert } = useAction();
+  const results = shallowRef<Record<string, number>>(props.line.qc?.results ?? {});
+  const acceptedKg = shallowRef(props.line.qc?.acceptedKg ?? props.line.netKg);
+  const rejectedKg = shallowRef(props.line.qc?.rejectedKg ?? 0);
+  const heldKg = shallowRef(props.line.qc?.heldKg ?? 0);
+  const remarks = shallowRef(props.line.qc?.remarks ?? '');
+  return () => {
+    const { grn, line } = props;
+    const db = useDb();
+    const item = db.items.find((i) => i.id === line.itemId)!;
+    return (
+      <section class="rounded-6 border border-outline-gray-2 bg-surface-base p-5">
+        <div class="flex flex-col gap-4">
+          <div class="flex items-center justify-between">
+            <h3 class="text-base font-semibold text-ink-gray-9">QC — {item.name} / {db.grades.find((g) => g.id === line.gradeId)?.code}</h3>
+            <span class="text-ink-gray-6">Net {kg(line.netKg)}</span>
+          </div>
+          {alert()}
+          <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            {item.qualityParams.map((p) => {
+              const v = results.value[p.name];
+              const bad = v !== undefined && ((p.max !== undefined && v > p.max) || (p.min !== undefined && v < p.min));
+              const spec = `${p.min !== undefined ? `≥ ${p.min}` : ''}${p.max !== undefined ? `≤ ${p.max}` : ''}`;
+              return (
+                <NumberField
+                  key={p.name}
+                  label={p.name}
+                  description={`Spec ${spec}`}
+                  value={v}
+                  step={0.01}
+                  onChange={(n) => (results.value = { ...results.value, [p.name]: n })}
+                  warning={bad ? 'Out of spec' : undefined}
+                />
+              );
+            })}
+          </div>
+          <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <NumberField label="Accepted kg" labelTooltip={FIELD_HELP['Accepted kg']} min={0} step={0.001} value={acceptedKg.value} onChange={(v) => (acceptedKg.value = v)} />
+            <NumberField label="Rejected kg" labelTooltip={FIELD_HELP['Rejected kg']} min={0} step={0.001} value={rejectedKg.value} onChange={(v) => (rejectedKg.value = v)} />
+            <NumberField
+              label="Held kg"
+              labelTooltip={FIELD_HELP['Held kg']}
+              description="Quarantine, pending results"
+              min={0}
+              step={0.001}
+              value={heldKg.value}
+              onChange={(v) => (heldKg.value = v)}
+            />
+            <TextField label="Remarks" isOptional value={remarks.value} onChange={(v) => (remarks.value = v)} />
+          </div>
+          <div class="flex items-center justify-end">
+            <Button
+              label="Save QC result"
+              tooltip={ACTION_HELP['Save QC result']}
+              onClick={() =>
+                run((d, r) => recordQc(d, r, grn.id, line.id, { results: results.value, acceptedKg: acceptedKg.value, rejectedKg: rejectedKg.value, heldKg: heldKg.value, remarks: remarks.value }))
+              }
+            />
+          </div>
+        </div>
+      </section>
+    );
+  };
+});
+
+export const GrnDetail = defineComponent(() => {
+  const { run, alert } = useAction();
+  const reason = useReasonDialog();
+  return () => {
+    const { id } = useRoute().params as Record<string, string | undefined>;
+    const db = useDb();
+    const ig = useItemGrade();
+    const party = usePartyName();
+    const canQc = useCan('qc.record');
+    const canPost = useCan('grn.post');
+    const canInvoice = useCan('invoice.purchase');
+    const grn = db.grns.find((g) => g.id === id);
+    if (!grn) return <EmptyState title="GRN not found" />;
+    const po = db.pos.find((p) => p.id === grn.poId)!;
+    const invoices = db.invoices.filter((i) => i.kind === 'purchase' && i.sourceId === grn.id);
+    const toBill = r3(sum(grn.lines.map((l) => billableKg(db, grn, l))));
+    const isOpen = grn.status === 'Inspection Pending' || grn.status === 'Inspected';
+    return (
+      <Page
+        title={grn.number}
+        status={grn.status}
+        subtitle={party(po.supplierId)}
+        actions={
+          <>
+            {grn.status === 'Inspected' && canPost && <Button label="Post to stock" tooltip={ACTION_HELP['Post to stock']} onClick={() => run((d, r) => postGrn(d, r, grn.id))} variant="solid" />}
+            {grn.status !== 'Cancelled' && !invoices.length && canPost && <Button label="Cancel receipt" tooltip={ACTION_HELP['Cancel receipt']} onClick={() => reason.ask(`Cancel ${grn.number}`, (why) => run((d, r) => cancelGrn(d, r, grn.id, why)))} variant="ghost" />}
+            <CreateMenu options={grn.status === 'Posted' && (!invoices.length || toBill > 0) && canInvoice ? [{ label: 'Supplier invoice', route: `/invoices/purchase/new?grn=${grn.id}` }] : []} />
+          </>
+        }>
+        {alert()}
+        {reason.element()}
+        <Facts
+          items={[
+            [
+              'PO',
+              <a class="text-ink-blue-link hover:underline" href={`#/purchase/${po.id}`}>
+                {po.number}
+              </a>,
+            ],
+            ['Received', grn.receivedAt.slice(0, 10)],
+            ['Freight', inr(grn.freight)],
+            [
+              'Invoice',
+              invoices.length ? <span class="flex flex-wrap gap-x-3">{invoices.map((i) => docLink(`/invoices/${i.id}`, i.number))}</span> : '—',
+            ],
+          ]}
+        />
+        <Block title="Lines">
+          <DataTable
+            columns={['Item / grade', 'Gross', 'Tare', 'Net', 'Packages', 'Supplier lot', 'Accepted', 'Rejected', 'Held', 'Lot']}
+            rows={grn.lines.map((l) => {
+              const lot = db.lots.find((x) => x.id === l.lotId);
+              return {
+                key: l.id,
+                cells: [
+                  ig(l.itemId, l.gradeId),
+                  kg(l.grossKg),
+                  kg(l.tareKg),
+                  kg(l.netKg),
+                  l.packages,
+                  l.supplierLot || '—',
+                  l.qc ? kg(l.qc.acceptedKg) : <StatusLabel status="Inspection Pending" />,
+                  l.qc ? kg(l.qc.rejectedKg) : '',
+                  l.qc ? kg(l.qc.heldKg) : '',
+                  lot ? (
+                    <a class="text-ink-blue-link hover:underline" href={`#/reports/trace/${lot.id}`}>
+                      {lot.code}
+                    </a>
+                  ) : (
+                    '—'
+                  ),
+                ],
+              };
+            })}
+          />
+        </Block>
+        {isOpen && canQc && (
+          <Block title="Quality inspection">
+            {grn.lines.map((l) => (
+              <QcForm key={l.id} grn={grn} line={l} />
+            ))}
+          </Block>
+        )}
+        <DocConnections poId={po.id} self={grn.id} />
+      </Page>
+    );
+  };
+});
+
+export const PurchaseInvoiceNew = defineComponent(() => {
+  const route = useRoute();
+  const db = useDb();
+  const grn = db.grns.find((g) => g.id === route.query.grn);
+  const po = grn && db.pos.find((p) => p.id === grn.poId);
+    const router = useRouter();
+  const { run, alert } = useAction();
+  const supplierInvoiceNo = shallowRef('');
+  const date = shallowRef(today());
+  const rows = shallowRef((grn?.lines ?? []).map((l) => ({ grnLineId: l.id, kg: billableKg(db, grn!, l), rate: po?.lines.find((pl) => pl.id === l.poLineId)?.rate ?? 0 })));
+  return () => {
+    const db = useDb();
+    const ig = useItemGrade();
+    const grn = db.grns.find((g) => g.id === route.query.grn);
+    const po = grn && db.pos.find((p) => p.id === grn.poId);
+    if (!grn || !po) return <EmptyState title="Choose a GRN" description='Open a posted GRN and choose Create, then Supplier invoice.' />;
+    const set = (i: number, patch: Partial<(typeof rows.value)[number]>) => (rows.value = rows.value.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+    const save = () => {
+      const inv = run((d, role) => createPurchaseInvoice(d, role, { grnId: grn.id, supplierInvoiceNo: supplierInvoiceNo.value, date: date.value, lines: rows.value }));
+      if (inv) router.push(`/invoices/${inv.id}`);
+    };
+    return (
+      <Page
+        title="Supplier invoice"
+        subtitle={`For ${grn.number}`}
+        actions={
+          <>
+            <Button label="Cancel" tooltip={ACTION_HELP['Cancel']} onClick={() => router.back()} variant="ghost" />
+            <Button label="Post purchase invoice" tooltip={ACTION_HELP['Post purchase invoice']} onClick={save} variant="solid" />
+          </>
+        }>
+        {alert()}
+        <Alert theme="blue" title="Three-way match" description="Quantity and rate start at the accepted kg not billed yet and the PO rate. Any difference is flagged on the invoice." />
+        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <TextField
+            label="Supplier's invoice number"
+            labelTooltip={FIELD_HELP["Supplier's invoice number"]}
+            isRequired
+            value={supplierInvoiceNo.value}
+            onChange={(v) => (supplierInvoiceNo.value = v)}
+          />
+          <DateField label="Invoice date" value={date.value} onChange={(v) => (date.value = v)} />
+        </div>
         <DataTable
-          columns={['Item / grade', 'Open balance', 'Gross kg', 'Tare kg', 'Net kg', 'Packages', 'Supplier lot']}
-          rows={po.lines.map((l, i) => ({
+          columns={['Item / grade', 'To bill', 'Invoiced kg', 'Rate ₹/kg']}
+          rows={grn.lines.map((l, i) => ({
             key: l.id,
             cells: [
               ig(l.itemId, l.gradeId),
-              kg(r3(Math.max(0, l.baseKg - poLineReceivedKg(db, l.id)))),
-              <NumberInput label="Gross kg" isLabelHidden size="sm" width={110} min={0} step={0.001} value={rows[i].grossKg} onChange={(v) => set(i, { grossKg: v })} />,
-              <NumberInput label="Tare kg" isLabelHidden size="sm" width={100} min={0} step={0.001} value={rows[i].tareKg} onChange={(v) => set(i, { tareKg: v })} />,
-              kg(r3(rows[i].grossKg - rows[i].tareKg)),
-              <NumberInput label="Packages" isLabelHidden size="sm" width={90} min={0} isIntegerOnly value={rows[i].packages} onChange={(v) => set(i, { packages: v })} />,
-              <TextInput label="Supplier lot" isLabelHidden size="sm" width={130} value={rows[i].supplierLot} onChange={(v) => set(i, { supplierLot: v })} />,
+              kg(billableKg(db, grn, l)),
+              <NumberField label="Invoiced kg" isLabelHidden width={120} min={0} step={0.001} value={rows.value[i].kg} onChange={(v) => set(i, { kg: v })} />,
+              <NumberField label="Rate" isLabelHidden width={110} min={0} step={0.01} value={rows.value[i].rate} onChange={(v) => set(i, { rate: v })} />,
             ],
           }))}
         />
-      </Block>
-    </Page>
-  );
-}
-
-function QcForm({ grn, line }: { grn: GoodsReceipt; line: GrnLine }) {
-  const db = useDb();
-  const { run, alert } = useAction();
-  const item = db.items.find((i) => i.id === line.itemId)!;
-  const [results, setResults] = useState<Record<string, number>>(line.qc?.results ?? {});
-  const [acceptedKg, setAcc] = useState(line.qc?.acceptedKg ?? line.netKg);
-  const [rejectedKg, setRej] = useState(line.qc?.rejectedKg ?? 0);
-  const [heldKg, setHeld] = useState(line.qc?.heldKg ?? 0);
-  const [remarks, setRemarks] = useState(line.qc?.remarks ?? '');
-  return (
-    <Card>
-      <VStack gap={4}>
-        <HStack hAlign="between" vAlign="center">
-          <Heading level={3}>QC — {item.name}</Heading>
-          <Text color="secondary">Net {kg(line.netKg)}</Text>
-        </HStack>
-        {alert}
-        <Grid columns={{ minWidth: 180, max: 4 }} gap={3}>
-          {item.qualityParams.map((p) => {
-            const v = results[p.name];
-            const bad = v !== undefined && ((p.max !== undefined && v > p.max) || (p.min !== undefined && v < p.min));
-            const spec = `${p.min !== undefined ? `≥ ${p.min}` : ''}${p.max !== undefined ? `≤ ${p.max}` : ''}`;
-            return (
-              <NumberInput
-                key={p.name}
-                label={p.name}
-                description={`Spec ${spec}`}
-                value={v}
-                step={0.01}
-                onChange={(n) => setResults({ ...results, [p.name]: n })}
-                status={bad ? { type: 'warning', message: 'Out of spec' } : undefined}
-              />
-            );
-          })}
-        </Grid>
-        <Grid columns={{ minWidth: 180, max: 4 }} gap={3}>
-          <NumberInput label="Accepted kg" labelTooltip={FIELD_HELP['Accepted kg']} min={0} step={0.001} value={acceptedKg} onChange={setAcc} />
-          <NumberInput label="Rejected kg" labelTooltip={FIELD_HELP['Rejected kg']} min={0} step={0.001} value={rejectedKg} onChange={setRej} />
-          <NumberInput label="Held kg" labelTooltip={FIELD_HELP['Held kg']} description="Quarantine, pending results" min={0} step={0.001} value={heldKg} onChange={setHeld} />
-          <TextInput label="Remarks" isOptional value={remarks} onChange={setRemarks} />
-        </Grid>
-        <HStack hAlign="end">
-          <Button label="Save QC result" tooltip={ACTION_HELP['Save QC result']} onClick={() => run((d, r) => recordQc(d, r, grn.id, line.id, { results, acceptedKg, rejectedKg, heldKg, remarks }))} />
-        </HStack>
-      </VStack>
-    </Card>
-  );
-}
-
-export function GrnDetail() {
-  const { id } = useParams();
-  const db = useDb();
-  const ig = useItemGrade();
-  const party = usePartyName();
-  const { run, alert } = useAction();
-  const canQc = useCan('qc.record');
-  const canPost = useCan('grn.post');
-  const canInvoice = useCan('invoice.purchase');
-  const grn = db.grns.find((g) => g.id === id);
-  if (!grn) return <EmptyState title="GRN not found" />;
-  const po = db.pos.find((p) => p.id === grn.poId)!;
-  const invoice = db.invoices.find((i) => i.kind === 'purchase' && i.sourceId === grn.id);
-  return (
-    <Page
-      title={grn.number}
-      status={grn.status}
-      subtitle={party(po.supplierId)}
-      actions={
-        <>
-          {grn.status === 'Inspected' && canPost && <Button label="Post to stock" tooltip={ACTION_HELP['Post to stock']} variant="primary" onClick={() => run((d, r) => postGrn(d, r, grn.id))} />}
-          {grn.status === 'Posted' && !invoice && canInvoice && <Button label="Enter supplier invoice" tooltip={ACTION_HELP['Enter supplier invoice']} variant="primary" href={`#/invoices/purchase/new?grn=${grn.id}`} />}
-        </>
-      }>
-      {alert}
-      <Facts
-        items={[
-          ['PO', <Link href={`#/purchase/${po.id}`}>{po.number}</Link>],
-          ['Received', grn.receivedAt.slice(0, 10)],
-          ['Freight', inr(grn.freight)],
-          ['Invoice', invoice ? <Link href={`#/invoices/${invoice.id}`}>{invoice.number}</Link> : '—'],
-        ]}
-      />
-      <Block title="Lines">
-        <DataTable
-          columns={['Item / grade', 'Gross', 'Tare', 'Net', 'Packages', 'Supplier lot', 'Accepted', 'Rejected', 'Held', 'Lot']}
-          rows={grn.lines.map((l) => {
-            const lot = db.lots.find((x) => x.id === l.lotId);
-            return {
-              key: l.id,
-              cells: [
-                ig(l.itemId, l.gradeId), kg(l.grossKg), kg(l.tareKg), kg(l.netKg), l.packages, l.supplierLot || '—',
-                l.qc ? kg(l.qc.acceptedKg) : <StatusLabel status="Inspection Pending" />,
-                l.qc ? kg(l.qc.rejectedKg) : '', l.qc ? kg(l.qc.heldKg) : '',
-                lot ? <Link href={`#/reports/trace/${lot.id}`}>{lot.code}</Link> : '—',
-              ],
-            };
-          })}
-        />
-      </Block>
-      {grn.status !== 'Posted' && canQc && (
-        <Block title="Quality inspection">
-          {grn.lines.map((l) => <QcForm key={l.id} grn={grn} line={l} />)}
-        </Block>
-      )}
-    </Page>
-  );
-}
-
-export function PurchaseInvoiceNew() {
-  const [params] = useSearchParams();
-  const db = useDb();
-  const nav = useNavigate();
-  const ig = useItemGrade();
-  const { run, alert } = useAction();
-  const grn = db.grns.find((g) => g.id === params.get('grn'));
-  const po = grn && db.pos.find((p) => p.id === grn.poId);
-  const [supplierInvoiceNo, setNo] = useState('');
-  const [date, setDate] = useState(today());
-  const [rows, setRows] = useState(() =>
-    (grn?.lines ?? []).map((l) => ({ grnLineId: l.id, kg: l.qc?.acceptedKg ?? 0, rate: po?.lines.find((pl) => pl.id === l.poLineId)?.rate ?? 0 })),
-  );
-  if (!grn || !po) return <EmptyState title="Choose a GRN" description='Open a posted GRN and choose "Enter supplier invoice".' />;
-  const set = (i: number, patch: Partial<(typeof rows)[number]>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
-  const save = () => {
-    const inv = run((d, role) => createPurchaseInvoice(d, role, { grnId: grn.id, supplierInvoiceNo, date, lines: rows }));
-    if (inv) nav(`/invoices/${inv.id}`);
+      </Page>
+    );
   };
-  return (
-    <Page title="Supplier invoice" subtitle={`For ${grn.number}`} actions={<><Button label="Cancel" tooltip={ACTION_HELP['Cancel']} variant="ghost" onClick={() => nav(-1)} /><Button label="Post purchase invoice" tooltip={ACTION_HELP['Post purchase invoice']} variant="primary" onClick={save} /></>}>
-      {alert}
-      <Banner status="info" title="Three-way match" description="Quantity and rate start at the GRN's accepted kg and the PO rate. Any difference is flagged on the invoice." />
-      <FormLayout direction="horizontal">
-        <TextInput label="Supplier's invoice number" labelTooltip={FIELD_HELP["Supplier's invoice number"]} isRequired value={supplierInvoiceNo} onChange={setNo} />
-        <DateField label="Invoice date" value={date} onChange={setDate} />
-      </FormLayout>
-      <DataTable
-        columns={['Item / grade', 'Accepted', 'Invoiced kg', 'Rate ₹/kg']}
-        rows={grn.lines.map((l, i) => ({
-          key: l.id,
-          cells: [
-            ig(l.itemId, l.gradeId),
-            kg(l.qc?.acceptedKg ?? 0),
-            <NumberInput label="Invoiced kg" isLabelHidden size="sm" width={120} min={0} step={0.001} value={rows[i].kg} onChange={(v) => set(i, { kg: v })} />,
-            <NumberInput label="Rate" isLabelHidden size="sm" width={110} min={0} step={0.01} value={rows[i].rate} onChange={(v) => set(i, { rate: v })} />,
-          ],
-        }))}
-      />
-    </Page>
-  );
-}
+});
