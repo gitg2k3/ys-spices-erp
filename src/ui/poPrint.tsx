@@ -1,23 +1,16 @@
-import { useParams } from 'react-router-dom';
-import { Banner } from '@astryxdesign/core/Banner';
-import { Divider } from '@astryxdesign/core/Divider';
-import { EmptyState } from '@astryxdesign/core/EmptyState';
-import { Grid } from '@astryxdesign/core/Grid';
-import { Heading } from '@astryxdesign/core/Heading';
-import { Section } from '@astryxdesign/core/Section';
-import { Table, TableBody, TableCell, TableHeader, TableRow } from '@astryxdesign/core/Table';
-import { Text } from '@astryxdesign/core/Text';
-import { VStack } from '@astryxdesign/core/VStack';
+import { defineComponent } from 'vue';
+import { useRoute } from 'vue-router';
+import { Alert } from 'frappe-ui';
 import { useDb } from '../domain/store';
 import { roleLabel } from '../domain/permissions';
 import { lineTaxable } from '../domain/core';
 import { poTotals } from '../domain/services/procurement';
-import { inr, kg } from './shared';
+import { inr, kg, EmptyState } from './shared';
 import { Block, DocHeader, End, Head, OfficeAddress, PrintPage, TermsGrid, Total, dash } from './printDoc';
 
 /** The purchase order as a document, laid out like "Purchase Order template - Doc.pdf". Print or save as PDF from the browser. */
-export function PoPrint() {
-  const { id } = useParams();
+export const PoPrint = defineComponent(() => () => {
+  const { id } = useRoute().params as Record<string, string | undefined>;
   const db = useDb();
   const po = db.pos.find((p) => p.id === id);
   if (!po) return <EmptyState title="PO not found" />;
@@ -30,122 +23,144 @@ export function PoPrint() {
   const approvedBy = approval ? (approval.action === 'approve' ? roleLabel(db, approval.role) : 'Within approval limit') : '';
   const item = (itemId: string) => db.items.find((i) => i.id === itemId)!;
   const grade = (gradeId: string) => db.grades.find((g) => g.id === gradeId)!;
-
   return (
     <PrintPage
       backLabel="Back to PO"
       fileName={po.number}
-      backHref={`#/purchase/${po.id}`}
-      notice={isDraft && <Banner status="warning" title="This PO is not approved yet" description="It prints marked DRAFT. Send the supplier the approved version." />}>
-            <DocHeader title="PURCHASE ORDER" date={po.orderDate} note={isDraft ? 'DRAFT – not approved' : undefined} />
+      backRoute={`/purchase/${po.id}`}
+      notice={isDraft && <Alert theme="amber" title="This PO is not approved yet" description="It prints marked DRAFT. Send the supplier the approved version." />}>
+      <DocHeader title="PURCHASE ORDER" date={po.orderDate} note={isDraft ? 'DRAFT – not approved' : undefined} />
 
-            <Grid columns={{ minWidth: 260, max: 2 }} gap={8}>
-              <OfficeAddress c={c} />
-              <Block title="To :">
-                <Text weight="semibold">{v.name}</Text>
-                {v.contactName && <Text>Attn: {v.contactName}</Text>}
-                <Text>{dash(v.address)}</Text>
-                <Text>{[v.city, v.state, v.pincode].filter(Boolean).join(', ')}</Text>
-                <Text>{dash(v.phone)}</Text>
-                <Text>GSTIN {dash(v.gstin)}</Text>
-              </Block>
-            </Grid>
+      <div class="grid gap-8 grid-cols-1 sm:grid-cols-2">
+        <OfficeAddress c={c} />
+        <Block title="To :">
+          <span class="font-semibold">{v.name}</span>
+          {v.contactName && <span>Attn: {v.contactName}</span>}
+          <span>{dash(v.address)}</span>
+          <span>{[v.city, v.state, v.pincode].filter(Boolean).join(', ')}</span>
+          <span>{dash(v.phone)}</span>
+          <span>GSTIN {dash(v.gstin)}</span>
+        </Block>
+      </div>
 
-            <Grid columns={{ minWidth: 260, max: 2 }} gap={8}>
-              <VStack gap={0.5}>
-                <Text weight="semibold">P.O. Number</Text>
-                <Text weight="semibold" color="accent">{po.number}</Text>
-                <Text color="secondary">Status: {po.status}</Text>
-              </VStack>
-              <VStack gap={0.5}>
-                <Text weight="semibold">Total :</Text>
-                <Heading level={2} weight="bold">{inr(t.total)}</Heading>
-              </VStack>
-            </Grid>
+      <div class="grid gap-8 grid-cols-1 sm:grid-cols-2">
+        <div class="flex flex-col gap-0.5">
+          <span class="font-semibold">P.O. Number</span>
+          <span class="font-semibold text-ys-red">{po.number}</span>
+          <span class="text-ink-gray-6">Status: {po.status}</span>
+        </div>
+        <div class="flex flex-col gap-0.5">
+          <span class="font-semibold">Total :</span>
+          <h2 class="text-lg text-ink-gray-9 font-bold">{inr(t.total)}</h2>
+        </div>
+      </div>
 
-            {s && <TermsGrid t={s} dates={[['PO date', po.orderDate], ['Delivery date', po.expectedDate]]} />}
+      {s && (
+        <TermsGrid
+          t={s}
+          dates={[
+            ['PO date', po.orderDate],
+            ['Delivery date', po.expectedDate],
+          ]}
+        />
+      )}
 
-            <VStack gap={0}>
-              <Divider variant="strong" />
-              <Table dividers="none" verticalAlign="top">
-                <TableHeader>
-                  <TableRow isHeaderRow>
-                    <Head>ITEM DESCRIPTION</Head>
-                    <Head isEnd>UNIT PRICE</Head>
-                    <Head isEnd>QTY</Head>
-                    <Head isEnd>TOTAL</Head>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  <TableRow>
-                    <TableCell colSpan={4}><Divider variant="strong" /></TableCell>
-                  </TableRow>
-                  {po.lines.map((l) => {
-                    const it = item(l.itemId);
-                    return (
-                      <TableRow key={l.id}>
-                        <TableCell>
-                          <VStack gap={0.5}>
-                            <Text weight="semibold">{it.name} – {grade(l.gradeId).name}</Text>
-                            <Text size="sm" color="secondary">
-                              {[`SKU ${it.sku}`, `HSN ${it.hsn}`, `GST ${it.gstPct}%`, l.discountPct ? `Disc ${l.discountPct}%` : ''].filter(Boolean).join(' · ')}
-                            </Text>
-                          </VStack>
-                        </TableCell>
-                        <TableCell><End><Text>{inr(l.rate)}/kg</Text></End></TableCell>
-                        <TableCell>
-                          <End>
-                            <Text>{l.unit === 'kg' ? kg(l.baseKg) : `${l.qty} ${l.unit}${l.unit === 'bag' ? ` × ${l.bagKg} kg` : ''} (${kg(l.baseKg)})`}</Text>
-                          </End>
-                        </TableCell>
-                        <TableCell><End><Text weight="semibold">{inr(lineTaxable(l.baseKg, l.rate, l.discountPct))}</Text></End></TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-              <Divider variant="strong" />
-            </VStack>
+      <div class="flex flex-col gap-0">
+        <hr class="border-t-2 border-ys-red" />
+        <table class="w-full text-base">
+          <thead>
+            <tr>
+              <Head>ITEM DESCRIPTION</Head>
+              <Head isEnd>UNIT PRICE</Head>
+              <Head isEnd>QTY</Head>
+              <Head isEnd>TOTAL</Head>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="py-2 align-top" colspan={4}>
+                <hr class="border-t-2 border-ys-red" />
+              </td>
+            </tr>
+            {po.lines.map((l) => {
+              const it = item(l.itemId);
+              return (
+                <tr key={l.id}>
+                  <td class="py-2 align-top">
+                    <div class="flex flex-col gap-0.5">
+                      <span class="font-semibold">
+                        {it.name} – {grade(l.gradeId).name}
+                      </span>
+                      <span class="text-sm text-ink-gray-6">{[`SKU ${it.sku}`, `HSN ${it.hsn}`, `GST ${it.gstPct}%`, l.discountPct ? `Disc ${l.discountPct}%` : ''].filter(Boolean).join(' · ')}</span>
+                    </div>
+                  </td>
+                  <td class="py-2 align-top">
+                    <End>
+                      <span>{inr(l.rate)}/kg</span>
+                    </End>
+                  </td>
+                  <td class="py-2 align-top">
+                    <End>
+                      <span>{l.unit === 'kg' ? kg(l.baseKg) : `${l.qty} ${l.unit}${l.unit === 'bag' ? ` × ${l.bagKg} kg` : ''} (${kg(l.baseKg)})`}</span>
+                    </End>
+                  </td>
+                  <td class="py-2 align-top">
+                    <End>
+                      <span class="font-semibold">{inr(lineTaxable(l.baseKg, l.rate, l.discountPct))}</span>
+                    </End>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        <hr class="border-t-2 border-ys-red" />
+      </div>
 
-            <Grid columns={{ minWidth: 260, max: 2 }} gap={8}>
-              <VStack gap={1} vAlign="end">
-                <Text>{approvedBy || ' '}{approval ? ` · ${approval.at.slice(0, 10)}` : ''}</Text>
-                <Divider />
-                <Text color="secondary">Authorized by · Date</Text>
-              </VStack>
-              <VStack gap={1.5}>
-                <Total label="SUBTOTAL" value={t.subtotal} />
-                {t.igst > 0 ? (
-                  <Total label="IGST" value={t.igst} />
-                ) : (
-                  <>
-                    <Total label="CGST" value={t.cgst} />
-                    <Total label="SGST" value={t.sgst} />
-                  </>
-                )}
-                <Total label="S & H" value={t.shipping} />
-                <Total label="OTHER" value={t.other} />
-                <Total label="TOTAL" value={t.total} isStrong />
-              </VStack>
-            </Grid>
+      <div class="grid gap-8 grid-cols-1 sm:grid-cols-2">
+        <div class="flex flex-col gap-1 justify-end">
+          <span>
+            {approvedBy || ' '}
+            {approval ? ` · ${approval.at.slice(0, 10)}` : ''}
+          </span>
+          <hr class="border-outline-gray-2" />
+          <span class="text-ink-gray-6">Authorized by · Date</span>
+        </div>
+        <div class="flex flex-col gap-1.5">
+          <Total label="SUBTOTAL" value={t.subtotal} />
+          {t.igst > 0 ? (
+            <Total label="IGST" value={t.igst} />
+          ) : (
+            <>
+              <Total label="CGST" value={t.cgst} />
+              <Total label="SGST" value={t.sgst} />
+            </>
+          )}
+          <Total label="S & H" value={t.shipping} />
+          <Total label="OTHER" value={t.other} />
+          <Total label="TOTAL" value={t.total} isStrong />
+        </div>
+      </div>
 
-            <Section variant="muted" padding={6}>
-              <Grid columns={{ minWidth: 200, max: 3 }} gap={6}>
-                <Block title="Ship To" isAccent>
-                  {s?.shipToAttn && <Text>Attn: {s.shipToAttn}</Text>}
-                  <Text weight="semibold">{c.name} – {c.warehouse}</Text>
-                  <Text size="sm">{dash(c.warehouseAddress)}</Text>
-                </Block>
-                <Block title="Requested by" isAccent>
-                  <Text size="sm">{dash(s?.requisitioner)}</Text>
-                </Block>
-                <Block title="Terms & Instructions" isAccent>
-                  <Text size="sm">{dash(po.remarks)}</Text>
-                  <Text size="sm" color="secondary">GST rates and split are placeholders until the company's CA validates them.</Text>
-                  <Text size="sm" color="secondary">Questions? {[c.phone, c.email].filter(Boolean).join(' · ')}</Text>
-                </Block>
-              </Grid>
-            </Section>
+      <section class="bg-surface-gray-1 p-6">
+        <div class="grid gap-6 grid-cols-1 sm:grid-cols-3">
+          <Block title="Ship To" isAccent>
+            {s?.shipToAttn && <span>Attn: {s.shipToAttn}</span>}
+            <span class="font-semibold">
+              {c.name} – {c.warehouse}
+            </span>
+            <span class="text-sm">{dash(c.warehouseAddress)}</span>
+          </Block>
+          <Block title="Requested by" isAccent>
+            <span class="text-sm">{dash(s?.requisitioner)}</span>
+          </Block>
+          <Block title="Terms & Instructions" isAccent>
+            <span class="text-sm">{dash(po.remarks)}</span>
+            <span class="text-sm text-ink-gray-6">GST rates and split are placeholders until the company's CA validates them.</span>
+            <span class="text-sm text-ink-gray-6">Questions? {[c.phone, c.email].filter(Boolean).join(' · ')}</span>
+          </Block>
+        </div>
+      </section>
     </PrintPage>
   );
-}
+});

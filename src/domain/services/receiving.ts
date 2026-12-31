@@ -1,6 +1,7 @@
 import type { Db, GoodsReceipt, Lot, Role } from '../types';
 import { assertCan, rolesWith } from '../permissions';
 import { audit, notify, check, find, nextNumber, now, r2, r3, sum, uid } from '../core';
+import { activeReservedKg } from './inventory';
 import { poDisplayStatus, poLineReceivedKg } from './procurement';
 
 export interface GrnInput {
@@ -52,7 +53,7 @@ export interface QcInput {
 export function recordQc(db: Db, role: Role, grnId: string, lineId: string, qc: QcInput) {
   assertCan(db, role, 'qc.record');
   const grn = find(db.grns, grnId, 'GRN');
-  check(grn.status !== 'Posted', 'QC cannot change after the GRN is posted');
+  check(grn.status !== 'Posted' && grn.status !== 'Cancelled', `QC cannot change after the GRN is ${grn.status.toLowerCase()}`);
   const line = find(grn.lines, lineId, 'GRN line');
   check([qc.acceptedKg, qc.rejectedKg, qc.heldKg].every((n) => n >= 0), 'Quantities cannot be negative');
   check(r3(qc.acceptedKg + qc.rejectedKg + qc.heldKg) === line.netKg, `Accepted + rejected + held must equal net ${line.netKg} kg`);
@@ -61,6 +62,24 @@ export function recordQc(db: Db, role: Role, grnId: string, lineId: string, qc: 
   if (grn.lines.every((l) => l.qc)) grn.status = 'Inspected';
   audit(db, role, 'grn', grnId, 'qc', before, line.qc);
   if (grn.status === 'Inspected' && before === undefined) notify(db, role, rolesWith(db, 'grn.post'), `${grn.number} passed QC. Post it to stock`, `/grn/${grnId}`);
+}
+
+/** Undoes a receipt entered wrongly, so the goods can be received again. Once posted, only while its stock is untouched and not invoiced. */
+export function cancelGrn(db: Db, role: Role, grnId: string, reason: string) {
+  assertCan(db, role, 'grn.post');
+  const grn = find(db.grns, grnId, 'GRN');
+  check(grn.status !== 'Cancelled', 'This GRN is already cancelled');
+  check(reason.trim(), 'A reason is required');
+  check(!db.invoices.some((i) => i.kind === 'purchase' && i.sourceId === grnId), `${grn.number} is already invoiced. Record a return to the supplier instead`);
+  for (const lot of db.lots.filter((l) => l.grnId === grnId)) {
+    const entries = db.ledger.filter((e) => e.lotId === lot.id);
+    check(entries.every((e) => e.movement === 'GRN'), `Stock of ${lot.code} has already been released, rejected or dispatched, so its receipt can't be cancelled`);
+    check(activeReservedKg(db, lot.id) === 0, `Stock of ${lot.code} is reserved for a sales order, so its receipt can't be cancelled`);
+    for (const e of entries) db.ledger.push({ id: uid(), at: now(), lotId: lot.id, bucket: e.bucket, inKg: 0, outKg: e.inKg, movement: 'GRN_CANCEL', sourceNo: grn.number });
+  }
+  const before = grn.status;
+  grn.status = 'Cancelled';
+  audit(db, role, 'grn', grnId, 'cancel', before, 'Cancelled', reason.trim());
 }
 
 /** Creates one lot per line, puts accepted kg into saleable stock and held kg on hold, and allocates freight by kg. */

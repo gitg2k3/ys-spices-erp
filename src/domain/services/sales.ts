@@ -120,6 +120,16 @@ export function rejectSo(db: Db, role: Role, id: string, reason: string) {
   notify(db, role, rolesWith(db, 'so.create'), `${so.number} was rejected: ${reason}`, `/sales/${id}`);
 }
 
+/** Takes a rejected SO back to Draft, to change it and submit it again. */
+export function reviseSo(db: Db, role: Role, id: string) {
+  assertCan(db, role, 'so.create');
+  const so = find(db.sos, id, 'SO');
+  check(so.status === 'Rejected', 'Only a Rejected SO can be revised');
+  so.status = 'Draft';
+  so.approvalReasons = [];
+  audit(db, role, 'so', id, 'revise', 'Rejected', 'Draft');
+}
+
 /** Cancels an undispatched SO, or closes a partly dispatched one; either way active reservations are released. */
 export function cancelOrCloseSo(db: Db, role: Role, id: string, reason: string) {
   assertCan(db, role, 'so.cancel');

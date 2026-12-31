@@ -10,6 +10,11 @@ export const now = () => new Date().toISOString();
 /** The business runs in India: a day is the IST day, whatever the device's zone (UTC lags IST until 05:30). */
 export const localDate = (iso: string) => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 export const today = () => localDate(now());
+/** By date, oldest or latest first. Latest is the exact reverse, so entries of one day keep their sequence and a running balance still reads right. */
+export function byDate<T>(rows: T[], dateOf: (row: T) => string, isLatestFirst: boolean): T[] {
+  const sorted = [...rows].sort((a, b) => dateOf(a).localeCompare(dateOf(b)));
+  return isLatestFirst ? sorted.reverse() : sorted;
+}
 export function addDays(date: string, days: number) {
   const d = new Date(date + 'T00:00:00Z');
   d.setUTCDate(d.getUTCDate() + days);

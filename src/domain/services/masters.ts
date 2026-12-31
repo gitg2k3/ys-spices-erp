@@ -1,7 +1,8 @@
 import type { CodeEntry, CodeListKey, Company, Db, Grade, Item, Party, Role, RoleInfo, Settings } from '../types';
 import { ACTIONS, assertCan, ROLES, rolesWith } from '../permissions';
 import { codeList, findCode } from '../codes';
-import { audit, check, find, notify, uid } from '../core';
+import { addDays, audit, check, find, notify, today, uid } from '../core';
+import { isYearly } from './attendance';
 
 const GSTIN = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]$/;
 
@@ -87,6 +88,31 @@ export function saveCompany(db: Db, role: Role, patch: CompanyContact) {
   audit(db, role, 'company', 'company', 'update', before, db.company);
 }
 
+/** Attendance is worked out from these masters each time it is shown, so a change here must not alter days that are over. */
+function keepPastDays(db: Db, key: CodeListKey, input: Omit<CodeEntry, 'id'>, old?: CodeEntry): Omit<CodeEntry, 'id'> {
+  if (key === 'holidays') {
+    if (isYearly(input) && !old) return { ...input, from: today() };
+    if (old && (isYearly(old) || isYearly(input))) {
+      const isNew = old.from === today();
+      check(old.date === input.date || (isNew && isYearly(input)), 'Switch this holiday off and add the new date as another one, so past years stay as they were');
+      check(!input.active || old.active || old.until === today(), 'Add it again as a new holiday, so the years it was off stay as they were');
+      return { ...input, ...(input.active ? { until: '' } : old.active ? { until: today() } : {}) };
+    }
+  }
+  if (key === 'shifts' && old) {
+    const isUsed = db.employees.some((e) => e.shiftCode === old.code || e.pastShifts?.some((p) => p.shiftCode === old.code));
+    check(old.code === input.code || !isUsed, `Shift ${old.code} is in use, so its code can't change`);
+    // New hours count from today; the days before keep the old ones.
+    const until = addDays(today(), -1);
+    const isChanged = ['start', 'end', 'graceMin', 'fullDayHours', 'weekOff'].some((f) => old[f] !== input[f]);
+    if (isChanged && !db.shiftHistory.some((h) => h.code === old.code && h.until === until)) db.shiftHistory.push({ ...old, until });
+  }
+  if (key === 'leaveTypes' && old) {
+    check((old.code === input.code && old.isPaid === input.isPaid) || !db.requests.some((r) => r.leaveType === old.code), `${old.name} is already used in leave requests, so its code and whether it is paid can't change. Add a new leave type instead`);
+  }
+  return input;
+}
+
 /** Adds or edits one row of a code-list master. Fixed lists (statuses, movements) can only be relabelled. */
 export function saveCode(db: Db, role: Role, key: CodeListKey, input: Omit<CodeEntry, 'id'>, id?: string): CodeEntry {
   assertCan(db, role, 'master.edit');
@@ -102,6 +128,7 @@ export function saveCode(db: Db, role: Role, key: CodeListKey, input: Omit<CodeE
       check((f.min === undefined || (v as number) >= f.min) && (f.max === undefined || (v as number) <= f.max), `${f.label} must be between ${f.min ?? '–'} and ${f.max ?? '–'}${f.unit ? ' ' + f.unit : ''}`);
     }
     if (f.type === 'select') check(f.options!.includes(String(v)), `Pick a ${f.label.toLowerCase()}`);
+    if (f.pattern) check(f.pattern.test(String(v)), `${f.label} must be ${f.hint}`);
     if (f.type === 'code') check(findCode(db, f.list!, String(v)), `Pick a ${f.label.toLowerCase()} from the ${codeList(f.list!).label} master`);
   }
   if (list.isFixed) {
@@ -110,7 +137,8 @@ export function saveCode(db: Db, role: Role, key: CodeListKey, input: Omit<CodeE
     const existing = find(rows, id!, list.singular);
     check(existing.code === code && input.active, `${list.label} are fixed: the code cannot change and they cannot be switched off`);
   }
-  return upsert(db, role, rows, `code:${key}`, { ...input, code, name: String(input.name).trim() }, id);
+  const clean = keepPastDays(db, key, { ...input, code, name: String(input.name).trim() }, id ? find(rows, id, list.singular) : undefined);
+  return upsert(db, role, rows, `code:${key}`, clean, id);
 }
 
 /** Replaces the permission matrix. The Owner keeps everything, so nobody can lock the business out. */
@@ -132,7 +160,7 @@ export function saveRoles(db: Db, role: Role, roles: Record<Role, RoleInfo>) {
   db.roles = next;
 }
 
-function upsert<T extends { id: string }>(db: Db, role: Role, list: T[], entity: string, input: Omit<T, 'id'>, id?: string): T {
+export function upsert<T extends { id: string }>(db: Db, role: Role, list: T[], entity: string, input: Omit<T, 'id'>, id?: string): T {
   if (id) {
     const existing = find(list, id, entity);
     const before = { ...existing };

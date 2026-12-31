@@ -1,5 +1,6 @@
-import type { Db, Invoice, InvoiceLine, Payment, Role } from '../types';
+import type { Db, GoodsReceipt, GrnLine, Invoice, InvoiceLine, Payment, Role } from '../types';
 import { assertCan, rolesWith } from '../permissions';
+import { heldOutcome } from './inventory';
 import { addDays, audit, notify, check, find, gstSplit, isIntraState, lineTaxable, nextNumber, r2, r3, sum, today, uid } from '../core';
 
 function totals(db: Db, partyState: string, lines: InvoiceLine[]) {
@@ -19,23 +20,38 @@ export interface PurchaseInvoiceInput {
   lines: { grnLineId: string; kg: number; rate: number }[];
 }
 
-/** Supplier invoice against a posted GRN, three-way matched against PO rate and GRN accepted kg. */
+/**
+ * Kg of a receipt line the supplier can still bill: accepted, plus what QC has released from hold since.
+ * The first invoice settles the accepted kg even when it bills fewer, so a short bill does not stay open for ever.
+ */
+export function billableKg(db: Db, grn: GoodsReceipt, line: GrnLine) {
+  if (grn.status !== 'Posted' || !line.qc) return 0;
+  const { acceptedKg } = line.qc;
+  const invoices = db.invoices.filter((i) => i.kind === 'purchase' && i.sourceId === grn.id);
+  const billed = sum(invoices.flatMap((i) => i.lines).filter((l) => l.lotId === line.lotId).map((l) => l.kg));
+  return r3(Math.max(0, acceptedKg + heldOutcome(db, line).released - (invoices.length ? Math.max(acceptedKg, billed) : 0)));
+}
+
+/** Supplier invoice against a posted GRN, three-way matched against PO rate and the kg to bill. A second one covers kg released from hold later. */
 export function createPurchaseInvoice(db: Db, role: Role, input: PurchaseInvoiceInput): Invoice {
   assertCan(db, role, 'invoice.purchase');
   const grn = find(db.grns, input.grnId, 'GRN');
   check(grn.status === 'Posted', 'Only a posted GRN can be invoiced');
-  check(!db.invoices.some((i) => i.kind === 'purchase' && i.sourceId === grn.id), `${grn.number} is already invoiced`);
+  const isFirst = !db.invoices.some((i) => i.kind === 'purchase' && i.sourceId === grn.id);
+  check(isFirst || grn.lines.some((l) => billableKg(db, grn, l) > 0), `${grn.number} is already invoiced`);
+  check(input.lines.some((l) => l.kg > 0), 'Enter the kg invoiced for at least one line');
   check(input.supplierInvoiceNo.trim(), "Supplier's invoice number is required");
   const po = find(db.pos, grn.poId, 'PO');
   const supplier = find(db.parties, po.supplierId, 'Supplier');
   const issues: string[] = [];
-  const lines: InvoiceLine[] = input.lines.map((il) => {
+  const lines: InvoiceLine[] = input.lines.filter((il) => il.kg !== 0 || billableKg(db, grn, find(grn.lines, il.grnLineId, 'GRN line')) > 0).map((il) => {
     const gl = find(grn.lines, il.grnLineId, 'GRN line');
     const pol = find(po.lines, gl.poLineId, 'PO line');
     const item = find(db.items, gl.itemId, 'Item');
     const grade = find(db.grades, gl.gradeId, 'Grade');
     check(il.kg >= 0 && il.rate >= 0, 'Quantity and rate cannot be negative');
-    if (r3(il.kg) !== gl.qc!.acceptedKg) issues.push(`${item.name} ${grade.code}: invoiced ${il.kg} kg vs accepted ${gl.qc!.acceptedKg} kg`);
+    const due = billableKg(db, grn, gl);
+    if (r3(il.kg) !== due) issues.push(`${item.name} ${grade.code}: invoiced ${il.kg} kg vs accepted ${due} kg`);
     if (r2(il.rate) !== pol.rate) issues.push(`${item.name} ${grade.code}: invoice rate ₹${il.rate} vs PO rate ₹${pol.rate}`);
     return { itemName: item.name, gradeName: grade.name, hsn: item.hsn, kg: r3(il.kg), rate: r2(il.rate), discountPct: pol.discountPct, taxable: lineTaxable(il.kg, il.rate, pol.discountPct), gstPct: item.gstPct, lotId: gl.lotId };
   });
@@ -97,13 +113,21 @@ export function createSalesInvoice(db: Db, role: Role, dispatchId: string, date:
 export const invoicePaid = (db: Db, inv: Invoice) =>
   r2(sum(db.payments.flatMap((p) => p.allocations).filter((a) => a.invoiceId === inv.id).map((a) => a.amount)));
 
-export const invoiceOutstanding = (db: Db, inv: Invoice) => r2(inv.total - invoicePaid(db, inv));
+/** Credit or debit notes against the invoice. */
+export const invoiceReturned = (db: Db, inv: Invoice) => r2(sum(db.returns.filter((n) => n.invoiceId === inv.id).map((n) => n.total)));
+
+export const lineReturnedKg = (db: Db, invoiceId: string, line: number) =>
+  r3(sum(db.returns.filter((n) => n.invoiceId === invoiceId).flatMap((n) => n.lines).filter((l) => l.invoiceLine === line).map((l) => l.kg)));
+
+/** Goes below 0 when goods come back after the invoice was paid: that credit belongs to the party. */
+export const invoiceOutstanding = (db: Db, inv: Invoice) => r2(inv.total - invoicePaid(db, inv) - invoiceReturned(db, inv));
 
 export function invoiceStatus(db: Db, inv: Invoice, asOf = today()) {
   const out = invoiceOutstanding(db, inv);
-  if (out <= 0) return 'Paid';
+  const paid = invoicePaid(db, inv);
+  if (out <= 0) return paid === 0 && invoiceReturned(db, inv) > 0 ? 'Returned' : 'Paid';
   if (inv.dueDate < asOf) return 'Overdue';
-  return out < inv.total ? 'Partially Paid' : 'Posted';
+  return paid > 0 ? 'Partially Paid' : 'Posted';
 }
 
 export const paymentUnallocated = (p: Payment) => r2(p.amount - sum(p.allocations.map((a) => a.amount)));

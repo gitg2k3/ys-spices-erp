@@ -11,6 +11,7 @@ export interface CodeField {
   max?: number;
   unit?: string;
   hint?: string;
+  pattern?: RegExp; // for type 'text': what it must look like, explained by the hint
 }
 
 export interface CodeList {
@@ -72,6 +73,10 @@ export const CODE_LISTS: CodeList[] = [
       { key: 'city', label: 'City', type: 'text' },
       { key: 'state', label: 'State', type: 'text' },
       { key: 'pincode', label: 'Pincode', type: 'text' },
+      // Office staff log in only near their workplace; 0, 0 means the position is not set.
+      { key: 'lat', label: 'Latitude', type: 'number', min: -90, max: 90 },
+      { key: 'lng', label: 'Longitude', type: 'number', min: -180, max: 180 },
+      { key: 'radiusM', label: 'Log in within', type: 'number', min: 0, max: 5000, unit: 'm' },
     ],
   },
   {
@@ -99,6 +104,31 @@ export const CODE_LISTS: CodeList[] = [
     fields: [
       { key: 'department', label: 'Department', type: 'code', list: 'departments' },
       { key: 'isField', label: 'Field job (logs location)', type: 'yesno' },
+    ],
+  },
+  {
+    key: 'shifts', label: 'Shifts', singular: 'shift', group: 'People',
+    description: 'Working hours and weekly offs. Late arrivals and half days are worked out from them. A change counts from the day you make it; earlier days keep the old hours.',
+    fields: [
+      { key: 'start', label: 'Starts', type: 'text', hint: 'HH:MM, 24-hour', pattern: /^([01]\d|2[0-3]):[0-5]\d$/ },
+      { key: 'end', label: 'Ends', type: 'text', hint: 'HH:MM, 24-hour', pattern: /^([01]\d|2[0-3]):[0-5]\d$/ },
+      { key: 'graceMin', label: 'Late after', type: 'number', min: 0, max: 240, unit: 'min' },
+      { key: 'fullDayHours', label: 'Half day if under', type: 'number', min: 0, max: 24, unit: 'h' },
+      { key: 'weekOff', label: 'Weekly off', type: 'select', options: ['Sunday', 'Saturday and Sunday', 'None'] },
+    ],
+  },
+  {
+    key: 'holidays', label: 'Holidays', singular: 'holiday', group: 'People',
+    description: 'Paid holidays. Leave over a holiday does not use up leave days. A yearly holiday counts from the day you add it; for a day that is over, enter the full date.',
+    fields: [{ key: 'date', label: 'Date', type: 'text', hint: 'YYYY-MM-DD, or MM-DD if it is the same day every year', pattern: /^(\d{4}-)?(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/ }],
+  },
+  {
+    key: 'leaveTypes', label: 'Leave types', singular: 'leave type', group: 'People',
+    description: 'Kinds of leave and how many days a year each employee gets.',
+    fields: [
+      { key: 'days', label: 'Days a year', type: 'number', min: 0, max: 365, unit: 'days' },
+      { key: 'isPaid', label: 'Paid', type: 'yesno' },
+      { key: 'isEarned', label: 'Earned by working on offs and holidays', type: 'yesno' },
     ],
   },
   {
@@ -133,10 +163,13 @@ const row = (key: string, code: string, name: string, description: string, extra
 });
 
 const STATUSES: [code: string, colour: string, usedBy: string, description: string][] = [
-  ['Draft', 'neutral', 'PO, SO, Dispatch', 'Still being prepared; can be edited and has no effect yet.'],
+  ['Draft', 'neutral', 'Enquiry, Quotation, PO, SO, Dispatch', 'Still being prepared; can be edited and has no effect yet.'],
   ['Submitted', 'warning', 'PO, SO', 'Waiting for a manager to approve it.'],
-  ['Approved', 'info', 'PO, Supplier, Customer', 'Approved: a PO can be sent to the supplier; a supplier or customer can be used on orders.'],
-  ['Sent', 'info', 'PO', 'Sent to the supplier; goods can be received against it.'],
+  ['Approved', 'info', 'PO, Supplier, Customer, Request', 'Approved: a PO can be sent to the supplier; a supplier or customer can be used on orders; a request takes effect.'],
+  ['Sent', 'info', 'PO, Enquiry, Quotation', 'Sent out: goods can be received against a PO; an enquiry or quotation is waiting for an answer.'],
+  ['Ordered', 'success', 'Enquiry, Quotation', 'Turned into an order.'],
+  ['Lost', 'error', 'Quotation', 'The customer did not buy; the reason is kept.'],
+  ['Expired', 'warning', 'Quotation', 'Past its valid-till date. Revise it to offer it again.'],
   ['Confirmed', 'info', 'SO', 'Approved order; stock can be reserved and dispatched.'],
   ['Partially Received', 'info', 'PO', 'Some of the ordered quantity has been received.'],
   ['Received', 'success', 'PO', 'The full ordered quantity has been received.'],
@@ -150,10 +183,11 @@ const STATUSES: [code: string, colour: string, usedBy: string, description: stri
   ['Posted', 'success', 'GRN, Invoice', 'Final: stock or accounts have been updated and it can no longer be edited.'],
   ['Partially Paid', 'info', 'Invoice', 'Part of the amount has been paid.'],
   ['Paid', 'success', 'Invoice', 'Fully paid.'],
+  ['Returned', 'neutral', 'Invoice', 'Everything on it was returned, so nothing is owed.'],
   ['Overdue', 'error', 'Invoice', 'Past its due date and not fully paid.'],
-  ['Pending approval', 'warning', 'Supplier, Customer', 'New or changed; waiting for approval before it can be used on orders.'],
-  ['Rejected', 'error', 'PO, SO, Supplier, Customer', 'Turned down; no further action possible.'],
-  ['Cancelled', 'error', 'PO, SO, Dispatch', 'Cancelled; it has no effect.'],
+  ['Pending approval', 'warning', 'Supplier, Customer, Leave', 'New or changed; waiting for approval before it takes effect.'],
+  ['Rejected', 'error', 'PO, SO, Supplier, Customer', 'Turned down; revise it to try again.'],
+  ['Cancelled', 'error', 'Enquiry, PO, GRN, SO, Dispatch', 'Cancelled; it has no effect.'],
   ['Closed', 'neutral', 'PO, SO', 'Finished; nothing more will happen on it.'],
   ['Planned', 'info', 'Visit', 'Assigned; waiting to be done.'],
   ['Missed', 'warning', 'Visit', 'Planned for a past day and never marked done.'],
@@ -162,6 +196,20 @@ const STATUSES: [code: string, colour: string, usedBy: string, description: stri
   ['Not logged out', 'error', 'Attendance', 'Logged in on an earlier day and never logged out.'],
   ['No location', 'warning', 'Attendance', 'The phone did not share a location at this point.'],
   ['Poor accuracy', 'warning', 'Attendance', 'The location is more than 200 m uncertain.'],
+  ['Present', 'success', 'Attendance', 'Worked a full day.'],
+  ['Half day', 'warning', 'Attendance', 'Worked, or took leave for, half of the day.'],
+  ['Absent', 'error', 'Attendance', 'A working day without approved leave, and with no log in or under 30 minutes of work.'],
+  ['Leave', 'info', 'Attendance', 'On approved paid leave.'],
+  ['Loss of pay', 'error', 'Attendance', 'On approved unpaid leave.'],
+  ['Holiday', 'neutral', 'Attendance', 'A holiday from the Holidays master.'],
+  ['Week off', 'neutral', 'Attendance', "The shift's weekly off."],
+  ['Holiday present', 'success', 'Attendance', 'Worked on a holiday; earns a comp off.'],
+  ['Week-off present', 'success', 'Attendance', 'Worked on a weekly off; earns a comp off.'],
+  ['Late', 'warning', 'Attendance', "Logged in after the shift's start and grace time."],
+  ['Left early', 'warning', 'Attendance', 'Logged out before the shift ended.'],
+  ['Joining', 'info', 'Employee', 'New; the joining checklist is not finished yet.'],
+  ['Resigned', 'warning', 'Employee', 'Leaving at their own request; clearance is under way.'],
+  ['Terminated', 'error', 'Employee', 'Employment ended by the company; clearance is under way.'],
   ['Active', 'success', 'Masters', 'Can be used on new documents.'],
   ['Inactive', 'neutral', 'Masters', 'Hidden from new documents; history is kept.'],
   ['active', 'info', 'Reservation', 'Stock is held for this order and cannot be sold to anyone else.'],
@@ -213,11 +261,11 @@ export function seedCodes(): Record<CodeListKey, CodeEntry[]> {
       row('gst', 'GST18', 'GST 18%', 'Services such as freight forwarding.', { rate: 18, hsnHint: '9965', effectiveFrom: '2017-07-01' }),
     ],
     addresses: [
-      row('addr', 'BLR-OFF', 'Ballari office', 'Head office.', { kind: 'Office', line: 'Ballari Ring Road', city: 'Ballari', state: 'Karnataka', pincode: '583101' }),
-      row('addr', 'HYD-GDN', 'YS Spices – Hyderabad Main Godown', 'Main receiving and dispatch godown.', { kind: 'Godown', line: 'Plot 12, Spice Park, Kattedan Industrial Area', city: 'Hyderabad', state: 'Telangana', pincode: '500077' }),
-      row('addr', 'GUNTUR-MKT', 'Guntur Mirchi Yard', 'Chilli market yard.', { kind: 'Market', line: 'Mirchi Yard', city: 'Guntur', state: 'Andhra Pradesh', pincode: '522004' }),
-      row('addr', 'ERODE-MKT', 'Erode Turmeric Market', 'Regulated turmeric market.', { kind: 'Market', line: 'Perundurai Road', city: 'Erode', state: 'Tamil Nadu', pincode: '638011' }),
-      row('addr', 'KOCHI-PORT', 'Kochi port', 'Port for pepper shipments.', { kind: 'Port', line: 'Willingdon Island', city: 'Kochi', state: 'Kerala', pincode: '682003' }),
+      row('addr', 'BLR-OFF', 'Ballari office', 'Head office.', { kind: 'Office', line: 'Ballari Ring Road', city: 'Ballari', state: 'Karnataka', pincode: '583101', lat: 0, lng: 0, radiusM: 100 }),
+      row('addr', 'HYD-GDN', 'YS Spices – Hyderabad Main Godown', 'Main receiving and dispatch godown.', { kind: 'Godown', line: 'Plot 12, Spice Park, Kattedan Industrial Area', city: 'Hyderabad', state: 'Telangana', pincode: '500077', lat: 17.3117, lng: 78.4344, radiusM: 100 }),
+      row('addr', 'GUNTUR-MKT', 'Guntur Mirchi Yard', 'Chilli market yard.', { kind: 'Market', line: 'Mirchi Yard', city: 'Guntur', state: 'Andhra Pradesh', pincode: '522004', lat: 0, lng: 0, radiusM: 100 }),
+      row('addr', 'ERODE-MKT', 'Erode Turmeric Market', 'Regulated turmeric market.', { kind: 'Market', line: 'Perundurai Road', city: 'Erode', state: 'Tamil Nadu', pincode: '638011', lat: 0, lng: 0, radiusM: 100 }),
+      row('addr', 'KOCHI-PORT', 'Kochi port', 'Port for pepper shipments.', { kind: 'Port', line: 'Willingdon Island', city: 'Kochi', state: 'Kerala', pincode: '682003', lat: 0, lng: 0, radiusM: 100 }),
     ],
     operations: [
       row('op', 'CLEAN', 'Cleaning', 'Removing stones, dust and stems.', { lossPct: 1 }),
@@ -246,13 +294,40 @@ export function seedCodes(): Record<CodeListKey, CodeEntry[]> {
       row('des', 'GODOWN-SUP', 'Godown supervisor', 'Runs receiving, storage and dispatch.', { department: 'WH', isField: false }),
       row('des', 'QC-INSP', 'Quality inspector', 'Samples and grades incoming lots.', { department: 'QC', isField: false }),
       row('des', 'OFFICE-ACC', 'Office accounts', 'Invoices, payments and books.', { department: 'ACC', isField: false }),
+      row('des', 'DIRECTOR', 'Director', 'Owns and runs the business.', { department: 'ADM', isField: false }),
+      row('des', 'PUR-MGR', 'Purchase manager', 'Approves purchase orders and suppliers’ prices.', { department: 'PUR', isField: false }),
+      row('des', 'PUR-EXEC', 'Purchase executive', 'Sends enquiries and prepares purchase orders.', { department: 'PUR', isField: false }),
+      row('des', 'SAL-MGR', 'Sales manager', 'Approves sales orders and discounts.', { department: 'SAL', isField: false }),
+      row('des', 'SAL-EXEC', 'Sales executive', 'Prepares quotations and sales orders.', { department: 'SAL', isField: false }),
+      row('des', 'HR-MGR', 'HR manager', 'Looks after employees, attendance and leave.', { department: 'ADM', isField: false }),
+    ],
+    shifts: [
+      row('shift', 'GEN', 'General shift', 'Office and field hours.', { start: '09:00', end: '18:00', graceMin: 15, fullDayHours: 5, weekOff: 'Sunday' }),
+      row('shift', 'AFT', 'Afternoon shift', 'Second godown shift.', { start: '14:00', end: '22:00', graceMin: 15, fullDayHours: 5, weekOff: 'Sunday' }),
+      row('shift', 'NGT', 'Night shift', 'Overnight loading and security.', { start: '21:00', end: '06:00', graceMin: 15, fullDayHours: 5, weekOff: 'Sunday' }),
+    ],
+    holidays: [
+      row('hol', 'REPUBLIC', 'Republic Day', '', { date: '01-26' }),
+      row('hol', 'MAY', 'May Day', '', { date: '05-01' }),
+      row('hol', 'INDEPENDENCE', 'Independence Day', '', { date: '08-15' }),
+      row('hol', 'GANDHI', 'Gandhi Jayanti', '', { date: '10-02' }),
+      row('hol', 'CHRISTMAS', 'Christmas', '', { date: '12-25' }),
+    ],
+    leaveTypes: [
+      row('leave', 'CL', 'Casual leave', 'Personal work at short notice.', { days: 12, isPaid: true, isEarned: false }),
+      row('leave', 'SL', 'Sick leave', 'Illness or a medical visit.', { days: 12, isPaid: true, isEarned: false }),
+      row('leave', 'CO', 'Comp off', 'A day off for a holiday or weekly off worked.', { days: 0, isPaid: true, isEarned: true }),
+      row('leave', 'LOP', 'Loss of pay', 'Unpaid leave.', { days: 0, isPaid: false, isEarned: false }),
     ],
     statuses: STATUSES.map(([code, colour, usedBy, description]) => row('st', code, code, description, { colour, usedBy })),
     movements: [
       row('mv', 'GRN', 'Goods received', 'Stock in from a posted goods receipt.', { direction: 'In' }),
+      row('mv', 'GRN_CANCEL', 'Goods receipt cancelled', 'Stock taken back out because the receipt was wrong.', { direction: 'Out' }),
       row('mv', 'QC_RELEASE', 'QC hold released', 'Held stock moved to available after QC.', { direction: 'Move' }),
       row('mv', 'QC_REJECT', 'QC hold rejected', 'Held stock written off after QC.', { direction: 'Out' }),
       row('mv', 'DISPATCH', 'Dispatched', 'Stock out on a posted dispatch.', { direction: 'Out' }),
+      row('mv', 'SALES_RETURN', 'Customer return', 'Goods back from a customer, onto QC hold.', { direction: 'In' }),
+      row('mv', 'PURCHASE_RETURN', 'Returned to supplier', 'Goods sent back to the supplier.', { direction: 'Out' }),
     ],
   };
 }

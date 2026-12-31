@@ -2,18 +2,26 @@ import { describe, expect, it } from 'vitest';
 import type { Db } from './types';
 import { backfillDummies, backfillMasters, emptyDb, seed } from './seed';
 import { toKg } from './core';
-import { approvePo, defaultShipping, poDisplayStatus, poTotals, savePo, sendPo, submitPo } from './services/procurement';
+import { approvePo, defaultShipping, poDisplayStatus, poLineReceivedKg, poTotals, rejectPo, revisePo, savePo, sendPo, submitPo } from './services/procurement';
 import type { PoShipping } from './types';
-import { createGrn, postGrn, recordQc } from './services/receiving';
-import { lotAtp } from './services/inventory';
-import { defaultSoTerms, reserveManual, reserveSoFifo, saveSo, soDisplayStatus, soLineStats, submitSo } from './services/sales';
+import { cancelGrn, createGrn, postGrn, recordQc } from './services/receiving';
+import { decideHold, lotAtp } from './services/inventory';
+import { defaultSoTerms, rejectSo, reserveManual, reserveSoFifo, reviseSo, saveSo, soDisplayStatus, soLineStats, submitSo } from './services/sales';
 import { createDispatch, postDispatch } from './services/dispatch';
-import { allocatePayment, createPurchaseInvoice, createSalesInvoice, invoiceOutstanding, recordPayment } from './services/finance';
+import { allocatePayment, billableKg, createPurchaseInvoice, createSalesInvoice, invoiceOutstanding, recordPayment } from './services/finance';
 import { approveParty, rejectParty, saveCode, saveCompany, saveItem, saveParty, savePermissions } from './services/masters';
 import { assertCan, canView, defaultPermissions } from './permissions';
 import { inbox, markRead, unreadCount } from './services/notifications';
-import { tasksFor } from './services/tasks';
-import { cancelVisit, completeVisit, hoursText, logIn, logOut, monthStats, proofStamp, saveEmployee, saveVisit, workedMinutes } from './services/hr';
+import { pendingTasks, tasksFor } from './services/tasks';
+import { priceFor, savePrice } from './services/pricing';
+import { compareQuotes, loseQuotation, orderFromQuotation, orderFromRfq, quotationStatus, recordSupplierQuote, saveQuotation, saveRfq, sendRfq, setQuotationStatus } from './services/quotes';
+import { createReturn, returnableKg } from './services/returns';
+import { ageing, marginLines, partyLedger } from './services/reports';
+import { sum, r2, addDays, byDate, today } from './core';
+import { EXIT_STEPS, finishExit } from './services/people';
+import { invoiceStatus, paymentUnallocated } from './services/finance';
+import { lotBalance } from './services/inventory';
+import { cancelVisit, completeVisit, isLastOwner, staffByPhone, hoursText, logIn, logOut, monthStats, proofStamp, saveEmployee, saveVisit, workedMinutes } from './services/hr';
 
 const o = 'owner' as const;
 const qc = (acc: number, rej = 0, held = 0) => ({ results: {}, acceptedKg: acc, rejectedKg: rej, heldKg: held, remarks: '' });
@@ -50,6 +58,8 @@ describe('blueprint §13.2 critical scenarios', () => {
     expect(poDisplayStatus(db, po)).toBe('Partially Received');
     expect(lotAtp(db, lot.id)).toBe(590);
     receive(db, po.id, 400, 400);
+    expect(poDisplayStatus(db, po)).toBe('Partially Received'); // the 10 kg rejected are still to come
+    receive(db, po.id, 10, 10);
     expect(poDisplayStatus(db, po)).toBe('Received');
   });
 
@@ -140,7 +150,7 @@ describe('blueprint §13.2 critical scenarios', () => {
     const inv = db.invoices.find((i) => i.kind === 'sales')!;
     const item = db.items.find((i) => i.id === 'itm-chilli')!;
     saveItem(db, o, { ...item, name: 'Renamed Chilli', gstPct: 12 }, item.id);
-    expect(inv.lines[0]).toMatchObject({ itemName: 'Red Chilli (Dry)', gstPct: 5 });
+    expect(inv.lines[0]).toMatchObject({ itemName: 'Red Chilli', gstPct: 5 });
   });
 
   it('denies actions outside the role', () => {
@@ -201,9 +211,9 @@ describe('units', () => {
 describe('seed', () => {
   it('builds without errors and has documents at several stages', () => {
     const db = seed();
-    expect(db.pos.map((p) => poDisplayStatus(db, p))).toEqual(['Partially Received', 'Received', 'Submitted', 'Draft', 'Received']);
-    expect(db.sos.map((s) => soDisplayStatus(db, s))).toEqual(['Partially Dispatched', 'Submitted', 'Reserved']);
-    expect(db.invoices.find((i) => i.kind === 'purchase' && i.matchIssues.length)).toBeTruthy();
+    expect(db.pos.map((p) => poDisplayStatus(db, p))).toEqual(['Received', 'Received', 'Submitted', 'Draft', 'Received']);
+    expect(db.sos.map((s) => soDisplayStatus(db, s))).toEqual(['Dispatched', 'Submitted', 'Reserved']);
+    expect(db.invoices.map((i) => [i.kind, invoiceOutstanding(db, i)])).toEqual([['purchase', 0], ['purchase', 315000], ['sales', 59700]]);
   });
 });
 
@@ -263,8 +273,8 @@ describe('pending tasks', () => {
   it('files the seeded work under the right role and module', () => {
     const db = seed();
     expect(modules(db, 'qc')).toEqual(['/grn', '/inventory']);
-    expect(modules(db, 'purchase_mgr')).toEqual(['/purchase']);
-    expect(modules(db, 'sales_mgr')).toEqual(['/invoices', '/sales']); // payment follow-ups go to everyone who can create SOs
+    expect(modules(db, 'purchase_mgr')).toEqual(['/purchase', '/rfq']);
+    expect(modules(db, 'sales_mgr')).toEqual(['/invoices', '/quotations', '/sales']); // payment follow-ups go to everyone who can create SOs
     expect(modules(db, 'warehouse')).toContain('/dispatch');
     expect(modules(db, 'accounts')).toEqual(['/customers', '/invoices']); // the seeded customer waiting for approval
     expect(tasksFor(db, 'owner')).toEqual([]);
@@ -313,7 +323,7 @@ describe('masters', () => {
     expect(db.codes.paymentTerms.some((t) => t.code === 'NET60')).toBe(true);
     expect(() => saveCode(db, o, 'paymentTerms', { ...term, code: 'net60' })).toThrow(/already exists/);
     expect(() => saveCode(db, o, 'gst', { code: 'GST40', name: 'x', description: '', active: true, rate: 40, hsnHint: '', effectiveFrom: '' })).toThrow(/Rate must be between/);
-    expect(() => saveCode(db, o, 'statuses', { code: 'Lost', name: 'Lost', description: '', active: true, colour: 'error', usedBy: '' })).toThrow(/fixed/);
+    expect(() => saveCode(db, o, 'statuses', { code: 'Misplaced', name: 'Misplaced', description: '', active: true, colour: 'error', usedBy: '' })).toThrow(/fixed/);
     const draft = db.codes.statuses.find((s) => s.code === 'Draft')!;
     saveCode(db, o, 'statuses', { ...draft, name: 'Being drafted' }, draft.id);
     expect(db.codes.statuses.find((s) => s.code === 'Draft')!.name).toBe('Being drafted');
@@ -431,7 +441,7 @@ describe('attendance', () => {
   it('logs a day in and out with both locations', () => {
     const db = seed();
     const a = logIn(db, 'qc', 'emp-ravi', here, '2026-12-14T03:30:00.000Z');
-    expect(() => logIn(db, 'qc', 'emp-ravi', here)).toThrow(/already logged in since 09:00/);
+    expect(() => logIn(db, 'qc', 'emp-ravi', here, '2026-12-14T05:00:00.000Z')).toThrow(/already logged in since 09:00/);
     expect(() => logOut(db, 'qc', 'emp-ravi', here, '2026-12-14T03:00:00.000Z')).toThrow(/after log in/);
     logOut(db, 'qc', 'emp-ravi', { error: 'Location was not shared' }, '2026-12-14T12:00:00.000Z');
     expect(a).toMatchObject({ date: '2026-12-14', loginLoc: here, logoutLoc: { error: 'Location was not shared' } });
@@ -439,12 +449,59 @@ describe('attendance', () => {
     expect(() => logOut(db, 'qc', 'emp-ravi', here)).toThrow(/not logged in/);
   });
 
+  it('finds the employee who signs in by mobile number', () => {
+    const db = seed();
+    for (const typed of ['9000011001', '+91 90000 11001', '09000011001']) expect(staffByPhone(db, typed).id).toBe('emp-ravi');
+    expect(() => staffByPhone(db, '90000')).toThrow(/10-digit/);
+    expect(staffByPhone(db, '9000011004').id).toBe('emp-meena'); // office staff sign in too
+    expect(() => staffByPhone(db, '9000099999')).toThrow(/No employee/);
+    db.employees.find((e) => e.id === 'emp-selvi')!.phone = '9000011001';
+    expect(() => staffByPhone(db, '9000011001')).toThrow(/More than one/);
+    db.employees.find((e) => e.id === 'emp-ravi')!.active = false;
+    expect(staffByPhone(db, '9000011001').id).toBe('emp-selvi');
+  });
+
+  it('keeps every number to one person, and always leaves an Owner who can sign in', () => {
+    const db = seed();
+    const suresh = { ...db.employees.find((e) => e.id === 'emp-suresh')! };
+    const priya = { ...db.employees.find((e) => e.id === 'emp-priya')! };
+    expect(() => saveEmployee(db, 'hr', { ...priya, phone: suresh.phone }, priya.id)).toThrow(/Suresh Varma already has this phone/);
+    expect(() => saveEmployee(db, 'hr', { ...suresh, phone: '9000088888' }, suresh.id)).toThrow(/Only the Owner/);
+    for (const change of [{ role: 'qc' as const }, { phone: '' }, { active: false }, { isField: true }]) expect(() => saveEmployee(db, o, { ...suresh, ...change }, suresh.id)).toThrow(/only Owner/);
+    saveEmployee(db, o, { ...suresh, phone: '9000088888', exit: { kind: 'Resigned', lastDay: today(), reason: 'x', canRehire: true, done: [...EXIT_STEPS] } }, suresh.id);
+    expect(() => finishExit(db, o, suresh.id)).toThrow(/only Owner/);
+    saveEmployee(db, o, { ...priya, role: 'owner' }, priya.id);
+    finishExit(db, o, suresh.id);
+    expect(isLastOwner(db, db.employees.find((e) => e.id === 'emp-priya')!)).toBe(true);
+    // A number is free again once its owner has left.
+    expect(saveEmployee(db, o, { ...priya, role: 'owner', phone: '9000088888' }, priya.id).phone).toBe('9000088888');
+  });
+
+  it('only the Owner gives an employee a role, and nobody signs in without one', () => {
+    const db = seed();
+    const input = { name: 'Lata', phone: '9000088888', designation: '', isField: false, active: true };
+    expect(() => saveEmployee(db, 'hr', { ...input, role: 'owner' })).toThrow(/Only the Owner/);
+    const e = saveEmployee(db, 'hr', { ...input, role: undefined });
+    expect(() => staffByPhone(db, '9000088888')).toThrow(/no ERP role/);
+    saveEmployee(db, o, { ...e, role: 'qc' }, e.id);
+    expect(staffByPhone(db, '9000088888').role).toBe('qc');
+    saveEmployee(db, 'hr', { ...e, baseCity: 'Guntur' }, e.id); // the rest can be edited with the role left as it is
+    expect(() => saveEmployee(db, 'hr', { ...e, role: undefined }, e.id)).toThrow(/Only the Owner/);
+    expect(e).toMatchObject({ role: 'qc', baseCity: 'Guntur' });
+    // Demo staff saved before they had a role get theirs; a role the Owner changed is kept.
+    delete db.employees.find((x) => x.id === 'emp-priya')!.role;
+    db.employees.find((x) => x.id === 'emp-meena')!.role = 'auditor';
+    backfillMasters(db);
+    expect(staffByPhone(db, '9000011012').role).toBe('hr');
+    expect(staffByPhone(db, '9000011004').role).toBe('auditor');
+  });
+
   it('refuses inactive employees, and only HR managers edit employees', () => {
     const db = seed();
     const e = db.employees.find((x) => x.id === 'emp-meena')!;
-    saveEmployee(db, 'purchase_mgr', { ...e, active: false }, e.id);
+    saveEmployee(db, 'hr', { ...e, active: false }, e.id);
     expect(() => logIn(db, 'qc', e.id, here)).toThrow(/inactive/);
-    expect(() => saveEmployee(db, 'qc', { ...e }, e.id)).toThrow(/not allowed/);
+    for (const r of ['qc', 'purchase_mgr', 'sales_mgr'] as const) expect(() => saveEmployee(db, r, { ...e }, e.id)).toThrow(/not allowed/);
     expect(() => saveEmployee(db, o, { ...e, phone: '123' })).toThrow(/10 digits/);
   });
 
@@ -452,11 +509,49 @@ describe('attendance', () => {
     const db = seed() as Db;
     delete (db as Partial<Db>).employees;
     delete (db as Partial<Db>).attendance;
-    for (const r of ['owner', 'purchase_mgr', 'sales_mgr'] as const) db.permissions[r] = db.permissions[r].filter((a) => a !== 'hr.manage');
+    for (const list of Object.values(db.permissions)) list.splice(0, list.length, ...list.filter((a) => a !== 'staff.self'));
+    // Data this old has no HR role yet; the managers looked after employees.
+    for (const r of ['purchase_mgr', 'sales_mgr'] as const) db.permissions[r].push('hr.manage');
+    delete (db.permissions as Partial<Db['permissions']>).hr;
+    delete (db.roles as Partial<Db['roles']>).hr;
     backfillMasters(db);
     expect(db.employees.length).toBeGreaterThan(0);
     expect(db.attendance.length).toBeGreaterThan(0);
+    for (const r of ['purchase_mgr', 'sales_mgr'] as const) expect(db.permissions[r]).not.toContain('hr.manage');
+    expect(db.permissions.qc).toContain('staff.self');
+    expect(db.permissions.hr).toEqual(['hr.manage', 'staff.self']);
+    expect(db.roles.hr.label).toBe('HR Manager');
+    // What the Owner changes later is kept.
+    db.permissions.hr = [];
+    db.permissions.sales_mgr.push('hr.manage');
+    backfillMasters(db);
+    expect(db.permissions.hr).toEqual([]);
     expect(db.permissions.sales_mgr).toContain('hr.manage');
+  });
+
+  it('saved demo data gets the office staff once, after the employees already added', () => {
+    const db = seed();
+    const isNew = (id: string) => !['emp-ravi', 'emp-selvi', 'emp-arjun', 'emp-meena'].includes(id);
+    db.employees = db.employees.filter((e) => !isNew(e.id));
+    db.codes.designations = db.codes.designations.filter((d) => d.code !== 'HR-MGR');
+    saveEmployee(db, o, { name: 'Lata', phone: '', designation: '', isField: false, active: true });
+    backfillMasters(db);
+    backfillMasters(db);
+    expect(db.employees.map((e) => e.code)).toEqual(Array.from({ length: 13 }, (_, i) => `E${String(i + 1).padStart(3, '0')}`));
+    expect(db.employees.at(-1)).toMatchObject({ name: 'Priya Sharma', designation: 'HR manager', departmentCode: 'ADM', isField: false });
+    expect(db.codes.designations.some((d) => d.code === 'HR-MGR')).toBe(true);
+    const a = logIn(db, 'hr', 'emp-priya', { error: 'Location was not shared' });
+    expect(a.workType).toBe('Office');
+    expect(() => saveVisit(db, 'hr', { employeeId: 'emp-priya', date: today(), place: 'Guntur', purpose: 'x' })).toThrow(/field employee/);
+  });
+
+  it('HR looks after employees, and nothing else', () => {
+    const db = seed();
+    const { id, code, ...ravi } = db.employees.find((e) => e.id === 'emp-ravi')!;
+    expect(saveEmployee(db, 'hr', { ...ravi, baseCity: 'Tenali' }, id)).toMatchObject({ code, baseCity: 'Tenali' });
+    expect(new Set(tasksFor(db, 'hr').map((t) => t.module))).toEqual(new Set(['/requests']));
+    expect(() => assertCan(db, 'hr', 'po.approve')).toThrow(/not allowed/);
+    expect(canView(db, 'hr', 'master.edit')).toBe(false);
   });
 });
 
@@ -464,10 +559,10 @@ describe('employee designations and codes', () => {
   it('assigns the next code, and fills the designation name and department from the masters', () => {
     const db = seed();
     const e = saveEmployee(db, o, { name: 'Kiran', phone: '', designation: '', designationCode: 'QC-INSP', isField: false, active: true });
-    expect(e).toMatchObject({ code: 'E005', designation: 'Quality inspector', departmentCode: 'QC' });
+    expect(e).toMatchObject({ code: 'E013', designation: 'Quality inspector', departmentCode: 'QC' });
     saveEmployee(db, o, { ...e, name: 'Kiran K', departmentCode: 'WH' }, e.id);
-    expect(e).toMatchObject({ code: 'E005', departmentCode: 'WH' }); // the code never changes
-    expect(saveEmployee(db, o, { name: 'Lata', phone: '', designation: '', isField: true, active: true }).code).toBe('E006');
+    expect(e).toMatchObject({ code: 'E013', departmentCode: 'WH' }); // the code never changes
+    expect(saveEmployee(db, o, { name: 'Lata', phone: '', designation: '', isField: true, active: true }).code).toBe('E014');
     expect(() => saveEmployee(db, o, { ...e, departmentCode: 'NOPE' }, e.id)).toThrow(/Departments master/);
     expect(() => saveEmployee(db, o, { ...e, designationCode: 'NOPE' }, e.id)).toThrow(/Designations master/);
   });
@@ -495,13 +590,13 @@ describe('field visits', () => {
     const db = seed();
     expect(() => saveVisit(db, 'qc', visit)).toThrow(/not allowed/);
     expect(() => saveVisit(db, o, { ...visit, employeeId: 'emp-meena' })).toThrow(/field employee/);
-    const v = saveVisit(db, 'purchase_mgr', visit);
+    const v = saveVisit(db, 'hr', visit);
     expect(v.status).toBe('Planned');
-    expect(() => completeVisit(db, 'qc', v.id, here, '', photo, '2026-12-14T06:00:00.000Z')).toThrow(/Log in first/);
+    expect(() => completeVisit(db, 'qc', 'emp-ravi', v.id, here, '', photo, '2026-12-14T06:00:00.000Z')).toThrow(/Log in first/);
     logIn(db, 'qc', 'emp-ravi', here, '2026-12-14T03:30:00.000Z');
-    completeVisit(db, 'qc', v.id, here, 'Bought 40 bags', photo, '2026-12-14T06:00:00.000Z');
+    completeVisit(db, 'qc', 'emp-ravi', v.id, here, 'Bought 40 bags', photo, '2026-12-14T06:00:00.000Z');
     expect(v).toMatchObject({ status: 'Done', doneLoc: here, outcome: 'Bought 40 bags', photo });
-    expect(() => completeVisit(db, 'qc', v.id, here, '', photo, '2026-12-14T07:00:00.000Z')).toThrow(/already done/);
+    expect(() => completeVisit(db, 'qc', 'emp-ravi', v.id, here, '', photo, '2026-12-14T07:00:00.000Z')).toThrow(/already done/);
     expect(() => saveVisit(db, o, visit, v.id)).toThrow(/planned visit/);
   });
 
@@ -509,9 +604,9 @@ describe('field visits', () => {
     const db = seed();
     const v = saveVisit(db, o, visit);
     logIn(db, 'qc', 'emp-ravi', here, '2026-12-14T03:30:00.000Z');
-    expect(() => completeVisit(db, 'qc', v.id, { error: 'Location was not shared' }, '', photo, '2026-12-14T06:00:00.000Z')).toThrow(/location is needed/);
-    expect(() => completeVisit(db, 'qc', v.id, here, '', '', '2026-12-14T06:00:00.000Z')).toThrow(/photo/);
-    expect(() => completeVisit(db, 'qc', v.id, here, '', 'https://example.com/x.jpg', '2026-12-14T06:00:00.000Z')).toThrow(/photo/);
+    expect(() => completeVisit(db, 'qc', 'emp-ravi', v.id, { error: 'Location was not shared' }, '', photo, '2026-12-14T06:00:00.000Z')).toThrow(/location is needed/);
+    expect(() => completeVisit(db, 'qc', 'emp-ravi', v.id, here, '', '', '2026-12-14T06:00:00.000Z')).toThrow(/photo/);
+    expect(() => completeVisit(db, 'qc', 'emp-ravi', v.id, here, '', 'https://example.com/x.jpg', '2026-12-14T06:00:00.000Z')).toThrow(/photo/);
     expect(v.status).toBe('Planned');
   });
 
@@ -519,7 +614,7 @@ describe('field visits', () => {
     const db = seed();
     const v = saveVisit(db, o, { ...visit, date: '2026-12-20' });
     logIn(db, 'qc', 'emp-ravi', here, '2026-12-14T03:30:00.000Z');
-    expect(() => completeVisit(db, 'qc', v.id, here, '', photo, '2026-12-14T06:00:00.000Z')).toThrow(/planned for 2026-12-20/);
+    expect(() => completeVisit(db, 'qc', 'emp-ravi', v.id, here, '', photo, '2026-12-14T06:00:00.000Z')).toThrow(/planned for 2026-12-20/);
     expect(() => cancelVisit(db, o, v.id, ' ')).toThrow(/reason/);
     cancelVisit(db, o, v.id, 'Yard closed');
     expect(v.status).toBe('Cancelled');
@@ -566,7 +661,7 @@ describe('employee profile and month numbers', () => {
     logOut(db, 'qc', 'emp-ravi', fix, '2026-11-03T11:30:00.000Z');
     logIn(db, 'qc', 'emp-ravi', fix, '2026-11-04T03:30:00.000Z'); // never logged out: no hours
     const v = saveVisit(db, o, { employeeId: 'emp-ravi', date: '2026-11-04', place: 'Guntur', purpose: 'Check lots' });
-    completeVisit(db, 'qc', v.id, fix, '', photo, '2026-11-04T05:00:00.000Z');
+    completeVisit(db, 'qc', 'emp-ravi', v.id, fix, '', photo, '2026-11-04T05:00:00.000Z');
     saveVisit(db, o, { employeeId: 'emp-ravi', date: '2026-11-05', place: 'Guntur', purpose: 'Sample' });
     expect(monthStats(db, 'emp-ravi', '2026-11', '2026-12-15T06:00:00.000Z')).toEqual({ days: 2, minutes: 480, notLoggedOut: 1, done: 1, missed: 1 });
   });
@@ -579,5 +674,331 @@ describe('proof photo stamp', () => {
       '11.34120, 77.71810 ±12 m',
       'Selvi Murugan · E002 · Erode',
     ]);
+  });
+});
+
+describe('price lists', () => {
+  it("offers the party's own price first, then the one that started last, within its dates", () => {
+    const db = emptyDb();
+    db.prices = [];
+    const price = (rate: number, validFrom: string, partyId?: string, validTo?: string) => savePrice(db, o, { kind: 'selling', gradeId: 'grd-teja', partyId, rate, validFrom, validTo });
+    price(200, '2026-01-01');
+    price(210, '2026-06-01');
+    price(190, '2026-02-01', 'cus-chennai', '2026-08-31');
+    const at = (date: string, party?: string) => priceFor(db, 'selling', 'grd-teja', party, date);
+    expect(at('2025-12-31')).toBeUndefined();
+    expect(at('2026-03-01')).toBe(200);
+    expect(at('2026-06-01')).toBe(210);
+    expect(at('2026-07-01', 'cus-chennai')).toBe(190);
+    expect(at('2026-08-31', 'cus-chennai')).toBe(190);
+    expect(at('2026-09-01', 'cus-chennai')).toBe(210);
+    expect(at('2026-07-01', 'cus-secbad')).toBe(210);
+    expect(priceFor(db, 'buying', 'grd-teja', '', '2026-07-01')).toBeUndefined();
+  });
+
+  it('checks the rate, dates, party and duplicates', () => {
+    const db = emptyDb();
+    const base = { kind: 'selling' as const, gradeId: 'grd-teja', rate: 200, validFrom: '2026-01-01' };
+    savePrice(db, o, base);
+    expect(() => savePrice(db, o, base)).toThrow(/already a price/);
+    expect(() => savePrice(db, o, { ...base, rate: 0 })).toThrow(/more than 0/);
+    expect(() => savePrice(db, o, { ...base, validTo: '2025-12-31' })).toThrow(/end date/);
+    expect(() => savePrice(db, o, { ...base, partyId: 'sup-erode' })).toThrow(/customer/);
+    expect(() => savePrice(db, 'qc', { ...base, validFrom: '2026-02-01' })).toThrow(/not allowed/);
+  });
+});
+
+describe('enquiries and quotations', () => {
+  const chilli = { itemId: 'itm-chilli', gradeId: 'grd-teja', qty: 10, unit: 'quintal' as const, rate: 0, discountPct: 0 };
+  const enquiry = (db: Db) => {
+    const q = saveRfq(db, o, { date: today(), requiredBy: addDays(today(), 9), supplierIds: ['sup-warangal', 'sup-unjha'], lines: [chilli], remarks: '' });
+    sendRfq(db, o, q.id);
+    return q;
+  };
+  const answer = (db: Db, id: string, supplierId: string, rate: number, freight: number, validTill = addDays(today(), 5)) =>
+    recordSupplierQuote(db, o, id, { supplierId, rates: { [db.rfqs.find((q) => q.id === id)!.lines[0].id]: rate }, freight, validTill, remarks: '' });
+
+  it('ranks quotes on landed cost and turns the chosen one into a draft PO', () => {
+    const db = emptyDb();
+    const q = enquiry(db);
+    answer(db, q.id, 'sup-unjha', 100, 9000); // cheaper goods, dearer landed
+    answer(db, q.id, 'sup-warangal', 105, 1000);
+    expect(compareQuotes(q).map((c) => [c.quote.supplierId, c.landedPerKg])).toEqual([['sup-warangal', 106], ['sup-unjha', 109]]);
+    const po = orderFromRfq(db, o, q.id, 'sup-warangal');
+    expect(po).toMatchObject({ status: 'Draft', supplierId: 'sup-warangal', expectedDate: q.requiredBy });
+    expect(po.lines[0]).toMatchObject({ baseKg: 1000, rate: 105 });
+    expect(po.shipping!.charges).toBe(1000);
+    expect(q).toMatchObject({ status: 'Ordered', poId: po.id });
+    expect(() => orderFromRfq(db, o, q.id, 'sup-unjha')).toThrow(/ordered/);
+  });
+
+  it('refuses a quote that is incomplete, uninvited or expired', () => {
+    const db = emptyDb();
+    const q = enquiry(db);
+    expect(() => answer(db, q.id, 'sup-warangal', 0, 0)).toThrow(/every line/);
+    expect(() => answer(db, q.id, 'sup-erode', 100, 0)).toThrow(/not asked/);
+    answer(db, q.id, 'sup-warangal', 100, 0);
+    q.quotes[0].validTill = addDays(today(), -1);
+    expect(() => orderFromRfq(db, o, q.id, 'sup-warangal')).toThrow(/expired/);
+    answer(db, q.id, 'sup-warangal', 102, 0); // a new quote replaces the old one
+    expect(q.quotes).toHaveLength(1);
+    expect(orderFromRfq(db, o, q.id, 'sup-warangal').lines[0].rate).toBe(102);
+  });
+
+  it('a sent quotation becomes a draft SO once; an expired one must be revised first', () => {
+    const db = emptyDb();
+    const q = saveQuotation(db, 'sales_exec', { customerId: 'cus-chennai', date: today(), validTill: today(), lines: [{ ...chilli, rate: 235, discountPct: 2 }], remarks: '' });
+    expect(() => orderFromQuotation(db, 'sales_exec', q.id)).toThrow(/Only a Sent/);
+    setQuotationStatus(db, 'sales_exec', q.id, 'Sent');
+    q.validTill = addDays(today(), -1);
+    expect(quotationStatus(q)).toBe('Expired');
+    expect(() => orderFromQuotation(db, 'sales_exec', q.id)).toThrow(/expired/);
+    setQuotationStatus(db, 'sales_exec', q.id, 'Draft');
+    expect(() => setQuotationStatus(db, 'sales_exec', q.id, 'Sent')).toThrow(/valid-till/);
+    q.validTill = today();
+    setQuotationStatus(db, 'sales_exec', q.id, 'Sent');
+    const so = orderFromQuotation(db, 'sales_exec', q.id);
+    expect(so).toMatchObject({ status: 'Draft', customerId: 'cus-chennai' });
+    expect(so.lines[0]).toMatchObject({ baseKg: 1000, rate: 235, discountPct: 2 });
+    expect(q).toMatchObject({ status: 'Ordered', soId: so.id });
+    expect(() => orderFromQuotation(db, 'sales_exec', q.id)).toThrow(/Ordered/);
+  });
+
+  it('a lost quotation keeps its reason', () => {
+    const db = emptyDb();
+    const q = saveQuotation(db, o, { customerId: 'cus-chennai', date: today(), validTill: today(), lines: [{ ...chilli, rate: 235 }], remarks: '' });
+    setQuotationStatus(db, o, q.id, 'Sent');
+    expect(() => loseQuotation(db, o, q.id, ' ')).toThrow(/reason/);
+    loseQuotation(db, o, q.id, 'Price');
+    expect(q).toMatchObject({ status: 'Lost', lostReason: 'Price' });
+  });
+});
+
+describe('returns', () => {
+  /** 500 kg sold at ₹150 to an out-of-state customer, from a lot costing ₹100. */
+  function sold(db: Db) {
+    const lot = receive(db, sentPo(db).id, 1000, 1000);
+    const so = confirmedSo(db, 500);
+    reserveSoFifo(db, o, so.id);
+    const dsp = createDispatch(db, o, { soId: so.id, date: '2026-12-08', vehicle: 'TS', transporter: '', ewayNo: '', lines: [{ soLineId: so.lines[0].id, lotId: lot.id, kg: 500, packages: 1 }] });
+    postDispatch(db, o, dsp.id);
+    return { lot, inv: createSalesInvoice(db, o, dsp.id, '2026-12-08') };
+  }
+  const back = (db: Db, invoiceId: string, kg: number) => createReturn(db, 'accounts', { invoiceId, date: '2026-12-10', reason: 'Damp', lines: [{ invoiceLine: 0, kg }] });
+
+  it('a customer return credits value and GST, and puts the kg on QC hold in the same lot', () => {
+    const db = emptyDb();
+    const { lot, inv } = sold(db);
+    const note = back(db, inv.id, 100);
+    expect(note).toMatchObject({ kind: 'sales', taxable: 15000, igst: 750, cgst: 0, sgst: 0, total: 15750 });
+    expect(lotBalance(db, lot.id)).toEqual({ available: 500, hold: 100 });
+    expect(invoiceOutstanding(db, inv)).toBe(63000);
+    expect(invoiceStatus(db, inv, '2026-12-10')).toBe('Posted');
+    expect(marginLines(db)[0]).toMatchObject({ revenue: 60000, cost: 40000, margin: 20000 });
+    expect(ageing(db, 'sales')[0].total).toBe(63000);
+    expect(() => back(db, inv.id, 401)).toThrow(/only 400 kg/);
+    expect(() => back(db, inv.id, -1)).toThrow(/more than 0/);
+    expect(db.returns).toHaveLength(1);
+  });
+
+  it('part returns add up to the invoice exactly, to the paisa', () => {
+    const db = emptyDb();
+    const { inv } = sold(db);
+    [166.667, 166.667, 166.666].forEach((kg) => back(db, inv.id, kg));
+    expect(invoiceOutstanding(db, inv)).toBe(0);
+    expect(invoiceStatus(db, inv)).toBe('Returned');
+  });
+
+  it('a return after payment leaves the customer in credit', () => {
+    const db = emptyDb();
+    const { inv } = sold(db);
+    recordPayment(db, o, { direction: 'in', partyId: inv.partyId, date: '2026-12-09', amount: inv.total, method: 'Cash', reference: '', allocations: [{ invoiceId: inv.id, amount: inv.total }] });
+    back(db, inv.id, 100);
+    expect(invoiceStatus(db, inv)).toBe('Paid');
+    expect(partyLedger(db, inv.partyId, '2026-12-01', '2026-12-31').closing).toBe(-15750);
+  });
+
+  it('a supplier return takes held stock first and never touches reserved kg', () => {
+    const db = emptyDb();
+    const po = sentPo(db, 1000);
+    const lot = receive(db, po.id, 1000, 900, 0, 100);
+    const inv = createPurchaseInvoice(db, o, { grnId: lot.grnId, supplierInvoiceNo: 'S1', date: '2026-12-06', lines: [{ grnLineId: lot.grnLineId, kg: 1000, rate: 100 }] });
+    reserveSoFifo(db, o, confirmedSo(db, 700).id);
+    expect(returnableKg(db, inv, 0)).toBe(300);
+    expect(() => back(db, inv.id, 301)).toThrow(/only 300 kg/);
+    const note = back(db, inv.id, 150);
+    expect(note).toMatchObject({ kind: 'purchase', taxable: 15000, cgst: 375, sgst: 375, igst: 0 });
+    expect(note.number).toMatch(/^DN-/);
+    expect(lotBalance(db, lot.id)).toEqual({ available: 850, hold: 0 });
+    expect(invoiceOutstanding(db, inv)).toBe(105000 - 15750);
+  });
+
+  it('a supplier return never refunds held kg the supplier did not bill', () => {
+    const db = emptyDb();
+    const lot = receive(db, sentPo(db, 1000).id, 1000, 900, 0, 100);
+    const inv = createPurchaseInvoice(db, o, { grnId: lot.grnId, supplierInvoiceNo: 'S1', date: '2026-12-06', lines: [{ grnLineId: lot.grnLineId, kg: 900, rate: 100 }] });
+    back(db, inv.id, 100);
+    expect(lotBalance(db, lot.id)).toEqual({ available: 800, hold: 100 });
+  });
+
+  it('only roles with the permission can record one, with a reason', () => {
+    const db = emptyDb();
+    const { inv } = sold(db);
+    expect(() => createReturn(db, 'sales_exec', { invoiceId: inv.id, date: '2026-12-10', reason: 'x', lines: [{ invoiceLine: 0, kg: 1 }] })).toThrow(/not allowed/);
+    expect(() => createReturn(db, o, { invoiceId: inv.id, date: '2026-12-10', reason: '', lines: [{ invoiceLine: 0, kg: 1 }] })).toThrow(/reason/);
+    expect(() => createReturn(db, o, { invoiceId: inv.id, date: '2026-12-01', reason: 'x', lines: [{ invoiceLine: 0, kg: 1 }] })).toThrow(/before its invoice/);
+  });
+});
+
+it('orders by date either way, and keeps the sequence within a day', () => {
+  const rows = [['b1', '2026-12-02'], ['a', '2026-11-30'], ['b2', '2026-12-02'], ['c', '2027-01-01']];
+  const order = (isLatestFirst: boolean) => byDate(rows, (r) => r[1], isLatestFirst).map((r) => r[0]).join(' ');
+  expect(order(false)).toBe('a b1 b2 c');
+  expect(order(true)).toBe('c b2 b1 a');
+});
+
+describe('party ledger', () => {
+  it('closes at what is outstanding less unallocated payments, for every party', () => {
+    const db = seed();
+    recordPayment(db, o, { direction: 'in', partyId: 'cus-hydmasala', date: today(), amount: 500, method: 'Cash', reference: '', allocations: [] });
+    for (const p of db.parties) {
+      const due = sum(db.invoices.filter((i) => i.partyId === p.id).map((i) => invoiceOutstanding(db, i)));
+      const loose = sum(db.payments.filter((x) => x.partyId === p.id).map(paymentUnallocated));
+      expect(partyLedger(db, p.id, '2000-01-01', today()).closing).toBe(r2(due - loose));
+    }
+  });
+
+  it('carries earlier entries into the opening balance and keeps debit and credit on the right side', () => {
+    const db = seed();
+    const all = partyLedger(db, 'cus-hydmasala', '2000-01-01', today());
+    expect(all.rows.map((r) => r.type)).toEqual(['Invoice', 'Credit note', 'Receipt']);
+    expect(all.rows[0].debit).toBeGreaterThan(0);
+    const late = partyLedger(db, 'cus-hydmasala', all.rows[1].date, today());
+    expect(late.opening).toBe(all.rows[0].balance);
+    expect(late.closing).toBe(all.closing);
+    expect(partyLedger(db, 'sup-warangal', '2000-01-01', today()).rows[0]).toMatchObject({ type: 'Invoice', debit: 0 });
+  });
+});
+
+describe('data saved before quotes, returns and prices existed', () => {
+  it('gains empty lists, sample prices, permissions and codes, and keeps later permission changes', () => {
+    const db = seed();
+    for (const k of ['returns', 'rfqs', 'quotations', 'prices'] as const) delete (db as Partial<Db>)[k];
+    for (const list of Object.values(db.permissions)) list.splice(0, list.length, ...list.filter((a) => !['rfq.create', 'quote.create', 'return.create'].includes(a)));
+    db.codes.statuses = db.codes.statuses.filter((c) => c.code !== 'Expired');
+    db.codes.movements = db.codes.movements.filter((c) => c.code !== 'SALES_RETURN');
+    backfillMasters(db);
+    expect([db.returns, db.rfqs, db.quotations]).toEqual([[], [], []]);
+    expect(db.prices.length).toBeGreaterThan(0);
+    expect(db.permissions.sales_exec).toContain('quote.create');
+    expect(db.permissions.accounts).toContain('return.create');
+    expect(db.codes.statuses.some((c) => c.code === 'Expired') && db.codes.movements.some((c) => c.code === 'SALES_RETURN')).toBe(true);
+    db.permissions.accounts = db.permissions.accounts.filter((a) => a !== 'return.create');
+    backfillMasters(db);
+    expect(db.permissions.accounts).not.toContain('return.create');
+  });
+});
+
+describe('correcting the flow', () => {
+  const line = (db: Db, lot: { grnId: string; grnLineId: string }) => db.grns.find((g) => g.id === lot.grnId)!.lines.find((l) => l.id === lot.grnLineId)!;
+  const bill = (db: Db, lot: { grnId: string; grnLineId: string }, kg: number, no = 'S1') =>
+    createPurchaseInvoice(db, o, { grnId: lot.grnId, supplierInvoiceNo: no, date: '2026-12-06', lines: [{ grnLineId: lot.grnLineId, kg, rate: 100 }] });
+  const invoiceTasks = (db: Db) => pendingTasks(db).filter((t) => t.module === '/invoices').length;
+
+  it('a PO stays open for goods QC rejected, on arrival or later from hold', () => {
+    const db = emptyDb();
+    const po = sentPo(db, 100);
+    const lot = receive(db, po.id, 100, 50, 30, 20);
+    expect(poDisplayStatus(db, po)).toBe('Partially Received');
+    receive(db, po.id, 30, 30);
+    expect(poDisplayStatus(db, po)).toBe('Received');
+    decideHold(db, o, lot.id, 20, 'reject', 'Mould');
+    expect(poLineReceivedKg(db, po.lines[0].id)).toBe(80);
+    receive(db, po.id, 20, 20);
+    expect(poDisplayStatus(db, po)).toBe('Received');
+  });
+
+  it('goods a customer returned and QC rejects do not reopen the PO', () => {
+    const db = emptyDb();
+    const po = sentPo(db, 100);
+    const lot = receive(db, po.id, 100, 100);
+    db.ledger.push({ id: 'ret', at: '', lotId: lot.id, bucket: 'hold', inKg: 10, outKg: 0, movement: 'SALES_RETURN', sourceNo: 'CN-1' });
+    decideHold(db, o, lot.id, 10, 'reject', 'Wet');
+    expect(poDisplayStatus(db, po)).toBe('Received');
+  });
+
+  it('stock released from hold can be billed on a second invoice, once', () => {
+    const db = emptyDb();
+    const po = sentPo(db, 100);
+    const lot = receive(db, po.id, 100, 80, 0, 20);
+    expect(invoiceTasks(db)).toBe(1);
+    expect(bill(db, lot, 80).matchIssues).toEqual([]);
+    expect(invoiceTasks(db)).toBe(0);
+    expect(() => bill(db, lot, 20, 'S2')).toThrow(/already invoiced/);
+    decideHold(db, o, lot.id, 20, 'release', 'Retested');
+    expect(inbox(db, 'accounts')[0].message).toMatch(/20 kg .* released from hold/);
+    expect(invoiceTasks(db)).toBe(1);
+    const second = bill(db, lot, 20, 'S2');
+    expect(second).toMatchObject({ matchIssues: [], taxable: 2000 });
+    expect(billableKg(db, db.grns.find((g) => g.id === lot.grnId)!, line(db, lot))).toBe(0);
+    expect(() => bill(db, lot, 20, 'S3')).toThrow(/already invoiced/);
+  });
+
+  it('a first invoice after the release covers both, and a short bill does not stay open', () => {
+    const db = emptyDb();
+    const both = receive(db, sentPo(db, 100).id, 100, 80, 0, 20);
+    decideHold(db, o, both.id, 20, 'release', 'Retested');
+    expect(bill(db, both, 100).matchIssues).toEqual([]);
+    const short = receive(db, sentPo(db, 100).id, 100, 100);
+    expect(bill(db, short, 95, 'S2').matchIssues[0]).toMatch(/invoiced 95 kg vs accepted 100 kg/);
+    expect(invoiceTasks(db)).toBe(0);
+  });
+
+  it('a wrong receipt can be cancelled and received again', () => {
+    const db = emptyDb();
+    const po = sentPo(db, 100);
+    const lot = receive(db, po.id, 100, 90, 0, 10);
+    expect(() => cancelGrn(db, 'purchase_exec', lot.grnId, 'Wrong weight')).toThrow(/not allowed/);
+    expect(() => cancelGrn(db, 'warehouse', lot.grnId, ' ')).toThrow(/reason/);
+    cancelGrn(db, 'warehouse', lot.grnId, 'Wrong weight');
+    expect(lotBalance(db, lot.id)).toEqual({ available: 0, hold: 0 });
+    expect(poDisplayStatus(db, po)).toBe('Sent');
+    expect(() => cancelGrn(db, o, lot.grnId, 'Again')).toThrow(/already cancelled/);
+    expect(() => recordQc(db, o, lot.grnId, lot.grnLineId, qc(100))).toThrow(/cancelled/);
+    receive(db, po.id, 95, 95);
+    expect(poLineReceivedKg(db, po.lines[0].id)).toBe(95);
+  });
+
+  it('a receipt in use or invoiced cannot be cancelled', () => {
+    const db = emptyDb();
+    const reserved = receive(db, sentPo(db, 100).id, 100, 100);
+    reserveSoFifo(db, o, confirmedSo(db, 50).id);
+    expect(() => cancelGrn(db, o, reserved.grnId, 'x')).toThrow(/reserved/);
+    const decided = receive(db, sentPo(db, 100).id, 100, 80, 0, 20);
+    decideHold(db, o, decided.id, 5, 'release', 'ok');
+    expect(() => cancelGrn(db, o, decided.grnId, 'x')).toThrow(/already been released/);
+    const billed = receive(db, sentPo(db, 100).id, 100, 100);
+    bill(db, billed, 100);
+    expect(() => cancelGrn(db, o, billed.grnId, 'x')).toThrow(/already invoiced/);
+    expect(lotBalance(db, billed.id).available).toBe(100);
+  });
+
+  it('rejected orders go back to draft and need approval again', () => {
+    const db = emptyDb();
+    const po = savePo(db, o, { supplierId: 'sup-warangal', orderDate: '2026-12-01', expectedDate: '2026-12-05', remarks: '', lines: [{ itemId: 'itm-chilli', gradeId: 'grd-teja', qty: 10000, unit: 'kg', rate: 100, discountPct: 0 }] });
+    submitPo(db, o, po.id);
+    expect(() => revisePo(db, o, po.id)).toThrow(/Rejected/);
+    rejectPo(db, o, po.id, 'Too much');
+    expect(() => revisePo(db, 'qc', po.id)).toThrow(/not allowed/);
+    revisePo(db, 'purchase_exec', po.id);
+    expect(po).toMatchObject({ status: 'Draft', approvalReasons: [] });
+    submitPo(db, 'purchase_exec', po.id);
+    expect(po.status).toBe('Submitted');
+
+    const so = saveSo(db, o, { customerId: 'cus-chennai', orderDate: '2026-12-06', requestedDate: '2026-12-08', remarks: '', lines: [{ itemId: 'itm-chilli', gradeId: 'grd-teja', qty: 10, unit: 'kg', rate: 150, discountPct: 20 }] });
+    submitSo(db, o, so.id);
+    rejectSo(db, o, so.id, 'Discount too high');
+    reviseSo(db, 'sales_exec', so.id);
+    expect(so.status).toBe('Draft');
   });
 });

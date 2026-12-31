@@ -1,20 +1,13 @@
-import { useParams } from 'react-router-dom';
-import { Divider } from '@astryxdesign/core/Divider';
-import { EmptyState } from '@astryxdesign/core/EmptyState';
-import { Grid } from '@astryxdesign/core/Grid';
-import { Heading } from '@astryxdesign/core/Heading';
-import { Section } from '@astryxdesign/core/Section';
-import { Table, TableBody, TableCell, TableHeader, TableRow } from '@astryxdesign/core/Table';
-import { Text } from '@astryxdesign/core/Text';
-import { VStack } from '@astryxdesign/core/VStack';
+import { defineComponent } from 'vue';
+import { useRoute } from 'vue-router';
 import { useDb } from '../domain/store';
-import { invoiceOutstanding, invoicePaid, invoiceStatus } from '../domain/services/finance';
-import { inr, kg } from './shared';
+import { invoiceOutstanding, invoicePaid, invoiceReturned, invoiceStatus } from '../domain/services/finance';
+import { inr, kg, EmptyState } from './shared';
 import { Block, DocHeader, End, Head, OfficeAddress, PrintPage, TermsGrid, Total, dash, longDate } from './printDoc';
 
 /** The sales invoice as a document, in the same style as the printed PO. Print or save as PDF from the browser. */
-export function InvoicePrint() {
-  const { id } = useParams();
+export const InvoicePrint = defineComponent(() => () => {
+  const { id } = useRoute().params as Record<string, string | undefined>;
   const db = useDb();
   const inv = db.invoices.find((i) => i.id === id && i.kind === 'sales');
   if (!inv) return <EmptyState title="Sales invoice not found" />;
@@ -23,82 +16,106 @@ export function InvoicePrint() {
   const dsp = db.dispatches.find((d) => d.id === inv.sourceId);
   const so = dsp && db.sos.find((s) => s.id === dsp.soId);
   const paid = invoicePaid(db, inv);
-  const due = invoiceOutstanding(db, inv);
+  const returned = invoiceReturned(db, inv);
+  const due = Math.max(0, invoiceOutstanding(db, inv)); // a credit left after a return is on the party's statement
   const lotCode = (lotId?: string) => db.lots.find((l) => l.id === lotId)?.code;
-
   return (
-    <PrintPage backLabel="Back to invoice" backHref={`#/invoices/${inv.id}`} fileName={inv.number}>
-      <DocHeader title="TAX INVOICE" date={inv.date} note={due <= 0 ? 'PAID' : undefined} />
+    <PrintPage backLabel="Back to invoice" backRoute={`/invoices/${inv.id}`} fileName={inv.number}>
+      <DocHeader title="TAX INVOICE" date={inv.date} note={due <= 0 ? invoiceStatus(db, inv).toUpperCase() : undefined} />
 
-      <Grid columns={{ minWidth: 260, max: 2 }} gap={8}>
+      <div class="grid gap-8 grid-cols-1 sm:grid-cols-2">
         <OfficeAddress c={c} />
         <Block title="To :">
-          <Text weight="semibold">{cust.name}</Text>
-          {cust.contactName && <Text>Attn: {cust.contactName}</Text>}
-          <Text>{dash(cust.address)}</Text>
-          <Text>{[cust.city, cust.state, cust.pincode].filter(Boolean).join(', ')}</Text>
-          <Text>{dash(cust.phone)}</Text>
-          <Text>GSTIN {dash(cust.gstin)}</Text>
+          <span class="font-semibold">{cust.name}</span>
+          {cust.contactName && <span>Attn: {cust.contactName}</span>}
+          <span>{dash(cust.address)}</span>
+          <span>{[cust.city, cust.state, cust.pincode].filter(Boolean).join(', ')}</span>
+          <span>{dash(cust.phone)}</span>
+          <span>GSTIN {dash(cust.gstin)}</span>
         </Block>
-      </Grid>
+      </div>
 
-      <Grid columns={{ minWidth: 260, max: 2 }} gap={8}>
-        <VStack gap={0.5}>
-          <Text weight="semibold">Invoice Number</Text>
-          <Text weight="semibold" color="accent">{inv.number}</Text>
-          <Text color="secondary">Status: {invoiceStatus(db, inv)}</Text>
-        </VStack>
-        <VStack gap={0.5}>
-          <Text weight="semibold">Total Due :</Text>
-          <Heading level={2} weight="bold">{inr(due)}</Heading>
-          <Text color="secondary">by {longDate(inv.dueDate)}</Text>
-        </VStack>
-      </Grid>
+      <div class="grid gap-8 grid-cols-1 sm:grid-cols-2">
+        <div class="flex flex-col gap-0.5">
+          <span class="font-semibold">Invoice Number</span>
+          <span class="font-semibold text-ys-red">{inv.number}</span>
+          <span class="text-ink-gray-6">Status: {invoiceStatus(db, inv)}</span>
+        </div>
+        <div class="flex flex-col gap-0.5">
+          <span class="font-semibold">Total Due :</span>
+          <h2 class="text-lg text-ink-gray-9 font-bold">{inr(due)}</h2>
+          <span class="text-ink-gray-6">by {longDate(inv.dueDate)}</span>
+        </div>
+      </div>
 
-      {so?.terms && <TermsGrid t={so.terms} dates={[['Order date', so.orderDate], ['Requested delivery', so.requestedDate]]} />}
+      {so?.terms && (
+        <TermsGrid
+          t={so.terms}
+          dates={[
+            ['Order date', so.orderDate],
+            ['Requested delivery', so.requestedDate],
+          ]}
+        />
+      )}
 
-      <VStack gap={0}>
-        <Divider variant="strong" />
-        <Table dividers="none" verticalAlign="top">
-          <TableHeader>
-            <TableRow isHeaderRow>
+      <div class="flex flex-col gap-0">
+        <hr class="border-t-2 border-ys-red" />
+        <table class="w-full text-base">
+          <thead>
+            <tr>
               <Head>ITEM DESCRIPTION</Head>
               <Head isEnd>UNIT PRICE</Head>
               <Head isEnd>QTY</Head>
               <Head isEnd>TOTAL</Head>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            <TableRow>
-              <TableCell colSpan={4}><Divider variant="strong" /></TableCell>
-            </TableRow>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="py-2 align-top" colspan={4}>
+                <hr class="border-t-2 border-ys-red" />
+              </td>
+            </tr>
             {inv.lines.map((l, i) => (
-              <TableRow key={i}>
-                <TableCell>
-                  <VStack gap={0.5}>
-                    <Text weight="semibold">{l.itemName} – {l.gradeName}</Text>
-                    <Text size="sm" color="secondary">
+              <tr key={i}>
+                <td class="py-2 align-top">
+                  <div class="flex flex-col gap-0.5">
+                    <span class="font-semibold">
+                      {l.itemName} – {l.gradeName}
+                    </span>
+                    <span class="text-sm text-ink-gray-6">
                       {[`HSN ${l.hsn}`, `GST ${l.gstPct}%`, l.discountPct ? `Disc ${l.discountPct}%` : '', lotCode(l.lotId) ? `Lot ${lotCode(l.lotId)}` : ''].filter(Boolean).join(' · ')}
-                    </Text>
-                  </VStack>
-                </TableCell>
-                <TableCell><End><Text>{inr(l.rate)}/kg</Text></End></TableCell>
-                <TableCell><End><Text>{kg(l.kg)}</Text></End></TableCell>
-                <TableCell><End><Text weight="semibold">{inr(l.taxable)}</Text></End></TableCell>
-              </TableRow>
+                    </span>
+                  </div>
+                </td>
+                <td class="py-2 align-top">
+                  <End>
+                    <span>{inr(l.rate)}/kg</span>
+                  </End>
+                </td>
+                <td class="py-2 align-top">
+                  <End>
+                    <span>{kg(l.kg)}</span>
+                  </End>
+                </td>
+                <td class="py-2 align-top">
+                  <End>
+                    <span class="font-semibold">{inr(l.taxable)}</span>
+                  </End>
+                </td>
+              </tr>
             ))}
-          </TableBody>
-        </Table>
-        <Divider variant="strong" />
-      </VStack>
+          </tbody>
+        </table>
+        <hr class="border-t-2 border-ys-red" />
+      </div>
 
-      <Grid columns={{ minWidth: 260, max: 2 }} gap={8}>
-        <VStack gap={1} vAlign="end">
-          <Text>For {c.name}</Text>
-          <Divider />
-          <Text color="secondary">Authorised signatory</Text>
-        </VStack>
-        <VStack gap={1.5}>
+      <div class="grid gap-8 grid-cols-1 sm:grid-cols-2">
+        <div class="flex flex-col gap-1 justify-end">
+          <span>For {c.name}</span>
+          <hr class="border-outline-gray-2" />
+          <span class="text-ink-gray-6">Authorised signatory</span>
+        </div>
+        <div class="flex flex-col gap-1.5">
           <Total label="SUBTOTAL" value={inv.taxable} />
           {inv.igst > 0 ? (
             <Total label="IGST" value={inv.igst} />
@@ -109,33 +126,36 @@ export function InvoicePrint() {
             </>
           )}
           <Total label="TOTAL" value={inv.total} isStrong />
+          {returned > 0 && <Total label="CREDIT NOTES" value={-returned} />}
           {paid > 0 && <Total label="PAID" value={paid} />}
           <Total label="TOTAL DUE" value={due} isStrong />
-        </VStack>
-      </Grid>
+        </div>
+      </div>
 
-      <Section variant="muted" padding={6}>
-        <Grid columns={{ minWidth: 200, max: 3 }} gap={6}>
+      <section class="bg-surface-gray-1 p-6">
+        <div class="grid gap-6 grid-cols-1 sm:grid-cols-3">
           <Block title="Payment" isAccent>
-            <Text size="sm">Due by {longDate(inv.dueDate)} ({cust.termsDays} days)</Text>
-            {so?.terms?.terms && <Text size="sm">Terms: {so.terms.terms}</Text>}
-            <Text size="sm">Bank transfer (NEFT/RTGS) or UPI to {c.name}</Text>
-            <Text size="sm">Quote invoice {inv.number} with the payment</Text>
+            <span class="text-sm">
+              Due by {longDate(inv.dueDate)} ({cust.termsDays} days)
+            </span>
+            {so?.terms?.terms && <span class="text-sm">Terms: {so.terms.terms}</span>}
+            <span class="text-sm">Bank transfer (NEFT/RTGS) or UPI to {c.name}</span>
+            <span class="text-sm">Quote invoice {inv.number} with the payment</span>
           </Block>
           <Block title="Dispatch" isAccent>
-            <Text size="sm">Dispatch: {dash(dsp?.number)}</Text>
-            <Text size="sm">Sales order: {dash(so?.number)}</Text>
-            <Text size="sm">Vehicle: {dash(dsp?.vehicle)}</Text>
-            <Text size="sm">Transporter: {dash(dsp?.transporter)}</Text>
-            <Text size="sm">E-way bill: {dash(dsp?.ewayNo)}</Text>
+            <span class="text-sm">Dispatch: {dash(dsp?.number)}</span>
+            <span class="text-sm">Sales order: {dash(so?.number)}</span>
+            <span class="text-sm">Vehicle: {dash(dsp?.vehicle)}</span>
+            <span class="text-sm">Transporter: {dash(dsp?.transporter)}</span>
+            <span class="text-sm">E-way bill: {dash(dsp?.ewayNo)}</span>
           </Block>
           <Block title="Terms & Conditions" isAccent>
-            <Text size="sm">Goods once dispatched are not returnable except for quality claims raised within 7 days of delivery.</Text>
-            <Text size="sm" color="secondary">GST rates and split are placeholders until the company's CA validates them.</Text>
-            <Text size="sm" color="secondary">Questions? {[c.phone, c.email].filter(Boolean).join(' · ')}</Text>
+            <span class="text-sm">Goods once dispatched are not returnable except for quality claims raised within 7 days of delivery.</span>
+            <span class="text-sm text-ink-gray-6">GST rates and split are placeholders until the company's CA validates them.</span>
+            <span class="text-sm text-ink-gray-6">Questions? {[c.phone, c.email].filter(Boolean).join(' · ')}</span>
           </Block>
-        </Grid>
-      </Section>
+        </div>
+      </section>
     </PrintPage>
   );
-}
+});

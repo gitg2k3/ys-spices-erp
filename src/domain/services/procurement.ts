@@ -3,6 +3,7 @@ import { assertCan, rolesWith } from '../permissions';
 import { paymentTermText } from '../codes';
 import { checkUsableParty } from './masters';
 import { invoiceOutstanding } from './finance';
+import { heldOutcome } from './inventory';
 import { audit, checkTerms, notify, buildLines, check, docTaxable, find, gstSplit, isIntraState, lineTaxable, nextNumber, r2, r3, sum, uid, type LineInput } from '../core';
 
 export interface PoInput {
@@ -86,6 +87,16 @@ export function rejectPo(db: Db, role: Role, id: string, reason: string) {
   notify(db, role, rolesWith(db, 'po.create'), `${po.number} was rejected: ${reason}`, `/purchase/${id}`);
 }
 
+/** Takes a rejected PO back to Draft, to change it and submit it again. */
+export function revisePo(db: Db, role: Role, id: string) {
+  assertCan(db, role, 'po.create');
+  const po = find(db.pos, id, 'PO');
+  check(po.status === 'Rejected', 'Only a Rejected PO can be revised');
+  po.status = 'Draft';
+  po.approvalReasons = [];
+  audit(db, role, 'po', id, 'revise', 'Rejected', 'Draft');
+}
+
 export function sendPo(db: Db, role: Role, id: string) {
   assertCan(db, role, 'po.send');
   const po = find(db.pos, id, 'PO');
@@ -108,10 +119,16 @@ export function cancelOrClosePo(db: Db, role: Role, id: string, reason: string) 
   audit(db, role, 'po', id, po.status === 'Closed' ? 'close' : 'cancel', before, po.status, reason);
 }
 
+/** Kg kept of what arrived: what QC rejects, on arrival or later from hold, is still to be supplied. Until a receipt is posted all of it counts. */
 export const poLineReceivedKg = (db: Db, poLineId: string) =>
-  r3(sum(db.grns.flatMap((g) => g.lines).filter((l) => l.poLineId === poLineId).map((l) => l.netKg)));
+  r3(
+    sum(
+      db.grns
+        .filter((g) => g.status !== 'Cancelled')
+        .flatMap((g) => g.lines.filter((l) => l.poLineId === poLineId).map((l) => (g.status === 'Posted' ? l.netKg - (l.qc?.rejectedKg ?? 0) - heldOutcome(db, l).rejected : l.netKg))),
+    ),
+  );
 
-/** Received status is derived from GRNs; a PO is never marked received by hand. */
 /** Unpaid purchase invoices + unreceived value of other approved or sent POs: what we owe or will owe the supplier. */
 export function supplierExposure(db: Db, supplierId: string, excludePoId?: string) {
   const ap = sum(db.invoices.filter((i) => i.kind === 'purchase' && i.partyId === supplierId).map((i) => invoiceOutstanding(db, i)));
@@ -125,6 +142,7 @@ export function supplierExposure(db: Db, supplierId: string, excludePoId?: strin
   return r2(ap + open);
 }
 
+/** Received status is derived from GRNs; a PO is never marked received by hand. */
 export function poDisplayStatus(db: Db, po: PurchaseOrder): string {
   if (po.status !== 'Approved' && po.status !== 'Sent') return po.status;
   const received = po.lines.map((l) => poLineReceivedKg(db, l.id));

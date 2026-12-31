@@ -1,134 +1,97 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { CalendarDays, Clock, History, House, ListChecks, UserRound } from 'lucide-react';
-import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
-import { Banner } from '@astryxdesign/core/Banner';
-import { Heading } from '@astryxdesign/core/Heading';
-import { Layout, LayoutContent, LayoutFooter, LayoutHeader } from '@astryxdesign/core/Layout';
-import { Link } from '@astryxdesign/core/Link';
-import { Tab, TabList } from '@astryxdesign/core/TabList';
-import { Button } from '@astryxdesign/core/Button';
-import { Grid } from '@astryxdesign/core/Grid';
-import { HStack } from '@astryxdesign/core/HStack';
-import { Item } from '@astryxdesign/core/Item';
-import { List } from '@astryxdesign/core/List';
-import { Selector } from '@astryxdesign/core/Selector';
-import { Text } from '@astryxdesign/core/Text';
-import { TextInput } from '@astryxdesign/core/TextInput';
-import { VStack } from '@astryxdesign/core/VStack';
+import { defineComponent, shallowRef, type VNodeChild } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import { MobileNav, MobileNavItem, MobileShell } from 'frappe-ui';
 import { useDb } from '../domain/store';
 import { addDays, today } from '../domain/core';
 import { activeCodes, findCode } from '../domain/codes';
-import { cancelVisit, completeVisit, hasFix, hoursText, monthStats, openEntry, proofStamp, saveVisit, timeOf, type VisitInput } from '../domain/services/hr';
+import { cancelVisit, completeVisit, hoursText, monthStats, openEntry, saveVisit, timeOf, type VisitInput } from '../domain/services/hr';
+import { roleLabel } from '../domain/permissions';
 import type { GeoFix, Visit } from '../domain/types';
-import { Block, DataTable, DateField, Page, StatusLabel, useAction, useCan, useReasonDialog } from './shared';
+import { Button, Block, DataTable, DateField, Page, StatusLabel, signIn, useAction, useCan, useMe, useReasonDialog, SelectField, ItemRow, ItemList, TextField, EditDialog } from './shared';
 import { ACTION_HELP } from './help';
-import { DayCard, Place, getFix, rows } from './hr';
-import { EditDialog } from './masters';
-import logo from '../assets/ys-spices-logo.webp';
-import logoWhite from '../assets/ys-spices-logo-white.webp';
+import { CameraCapture, PhotoProof } from './camera';
+import { DayCard, Place, rows } from './hr';
+import { Documents } from './documents';
+import { Announcements, MonthField, MyMonth, MyRequests, monthName } from './attendance';
+import { Logo, PhoneSignIn } from './signIn';
 
 const TABS = [
-  ['home', 'Home', House],
-  ['current', 'Current', ListChecks],
-  ['upcoming', 'Upcoming', CalendarDays],
-  ['history', 'History', History],
-  ['logs', 'Logs', Clock],
-  ['profile', 'Profile', UserRound],
+  ['home', 'Home', 'lucide-house'],
+  ['current', 'Current', 'lucide-list-checks'],
+  ['upcoming', 'Upcoming', 'lucide-calendar-days'],
+  ['history', 'History', 'lucide-history'],
+  ['logs', 'Logs', 'lucide-clock'],
+  ['profile', 'Profile', 'lucide-user-round'],
 ] as const;
 type TabKey = (typeof TABS)[number][0];
+const VISIT_TABS: TabKey[] = ['current', 'upcoming', 'history'];
+/** Office staff have no visits, so they get no visit tabs. */
+const tabsFor = (isField: boolean) => TABS.filter(([k]) => isField || !VISIT_TABS.includes(k));
 
 const IST = { timeZone: 'Asia/Kolkata' } as const;
 const dayName = (date: string) => new Date(`${date}T00:00:00+05:30`).toLocaleDateString('en-IN', { ...IST, weekday: 'short', day: 'numeric', month: 'short' });
-const monthName = (month: string) => new Date(`${month}-01T00:00:00+05:30`).toLocaleDateString('en-IN', { ...IST, month: 'long', year: 'numeric' });
 
-/** #/field: the phone screen for field staff. No ERP menus: a dock of six tabs for their day, work, logs and profile. */
-export function FieldScreen() {
-  const db = useDb();
-  const [params, setParams] = useSearchParams();
-  const tab: TabKey = TABS.find(([k]) => k === params.get('tab'))?.[0] ?? 'home';
-  const setTab = (t: string) => setParams(t === 'home' ? {} : { tab: t });
-  const [me, setMeState] = useState(() => localStorage.getItem('ys-employee') ?? '');
-  const setMe = (id: string) => {
-    if (id) localStorage.setItem('ys-employee', id);
-    else localStorage.removeItem('ys-employee');
-    setMeState(id);
-  };
-  const fieldStaff = db.employees.filter((e) => e.active && e.isField);
-  const emp = fieldStaff.find((e) => e.id === me);
-
-  if (!emp)
+/** #/field: the phone screen for all staff, behind a mobile number sign-in. No ERP menus: a dock of tabs for their day, logs and profile, and visits for field staff. */
+export const FieldScreen = defineComponent(() => {
+  const route = useRoute();
+  const router = useRouter();
+  return () => {
+    const db = useDb();
+    const setTab = (t: TabKey) => void router.push(t === 'home' ? '/field' : `/field/${t}`);
+    const emp = useMe();
+    if (!emp) return <PhoneSignIn />;
+    const designation = findCode(db, 'designations', emp.designationCode)?.name ?? emp.designation;
+    const tab: TabKey = tabsFor(emp.isField).find(([k]) => k === route.params.tab)?.[0] ?? 'home';
     return (
-      <Shell title="Field staff">
-        <Block title="Who are you?">
-          <Selector
-            label="I am"
-            hasSearch
-            value={undefined}
-            onChange={(v) => setMe(v ?? '')}
-            options={fieldStaff.map((e) => ({ value: e.id, label: e.name, description: `${e.code} · ${findCode(db, 'designations', e.designationCode)?.name ?? e.designation}` }))}
-          />
-          <Text color="secondary">This phone remembers your choice. Ask your manager if your name is missing.</Text>
-        </Block>
+      <Shell title={emp.name} subtitle={`${emp.code} · ${designation}`} tab={tab} isField={emp.isField}>
+        {tab === 'home' && <HomeTab empId={emp.id} goTo={setTab} />}
+        {tab === 'current' && <CurrentTab empId={emp.id} />}
+        {tab === 'upcoming' && <UpcomingTab empId={emp.id} />}
+        {tab === 'history' && <HistoryTab empId={emp.id} />}
+        {tab === 'logs' && <LogsTab empId={emp.id} />}
+        {tab === 'profile' && <ProfileTab empId={emp.id} onSignOut={() => signIn('')} />}
       </Shell>
     );
+  };
+});
 
-  const dock = (
-    <TabList value={tab} onChange={setTab} layout="fill" size="sm">
-      {TABS.map(([k, label, Icon]) => (
-        <Tab key={k} value={k} label={label} icon={<Icon size={18} aria-hidden />} />
-      ))}
-    </TabList>
-  );
-  const designation = findCode(db, 'designations', emp.designationCode)?.name ?? emp.designation;
-  return (
-    <Shell title={emp.name} subtitle={`${emp.code} · ${designation}`} dock={dock}>
-      {tab === 'home' && <HomeTab empId={emp.id} goTo={setTab} />}
-      {tab === 'current' && <CurrentTab empId={emp.id} />}
-      {tab === 'upcoming' && <UpcomingTab empId={emp.id} />}
-      {tab === 'history' && <HistoryTab empId={emp.id} />}
-      {tab === 'logs' && <LogsTab empId={emp.id} />}
-      {tab === 'profile' && <ProfileTab empId={emp.id} onSwitch={() => setMe('')} />}
-    </Shell>
-  );
-}
-
-/** Phone-width frame without the ERP's sidebar or top bar; the dock sits at the bottom. */
-function Shell({ title, subtitle, dock, children }: { title: string; subtitle?: string; dock?: ReactNode; children: ReactNode }) {
-  const isDark = localStorage.getItem('ys-mode') === 'dark';
-  return (
-    <main className="h-dvh bg-ys-body">
-      <Layout
-        contentWidth={640}
-        header={
-          <LayoutHeader hasDivider padding={4}>
-            <VStack gap={2}>
-              <img src={isDark ? logoWhite : logo} alt="YS Spices" width={96} height={37} className="h-auto w-[96px]" />
-              <Heading level={1}>{title}</Heading>
-              {subtitle && <Text color="secondary">{subtitle}</Text>}
-            </VStack>
-          </LayoutHeader>
-        }
-        content={
-          <LayoutContent padding={4}>
-            <VStack gap={4}>{children}</VStack>
-          </LayoutContent>
-        }
-        footer={dock && <LayoutFooter hasDivider padding={2}>{dock}</LayoutFooter>}
-      />
-    </main>
-  );
-}
+/** Phone frame without the ERP's menu; a dock of tabs sits at the bottom. */
+const Shell = defineComponent((props: { title: string; subtitle?: string; tab?: TabKey; isField?: boolean }, { slots }) => () => (
+  <MobileShell>
+    {{
+      default: () => (
+        <div class="mx-auto flex max-w-2xl flex-col gap-4 p-4">
+          <div class="flex flex-col gap-2">
+            <Logo />
+            <h1 class="text-2xl font-semibold text-ink-gray-9">{props.title}</h1>
+            {props.subtitle && <span class="text-ink-gray-6">{props.subtitle}</span>}
+          </div>
+          {slots.default?.()}
+        </div>
+      ),
+      nav: () =>
+        props.tab && (
+          <MobileNav>
+            {tabsFor(!!props.isField).map(([k, label, icon]) => (
+              <MobileNavItem key={k} label={label} icon={icon} route={k === 'home' ? '/field' : `/field/${k}`} active={k === props.tab} />
+            ))}
+          </MobileNav>
+        ),
+    }}
+  </MobileShell>
+));
 
 /** A profile detail: the value sits under its label, so long values never cut the label short. */
-function Detail({ label, value }: { label: string; value: ReactNode }) {
-  return <Item label={label} description={value || '—'} />;
-}
+const Detail = defineComponent((props: { label: string; value: VNodeChild }) => () => {
+  const { label, value } = props;
+  return <ItemRow label={label} description={value || '—'} />;
+});
 
 /** A row of label and number. */
-function Fact({ label, value }: { label: string; value: ReactNode }) {
-  return <Item label={label} endContent={typeof value === 'string' || typeof value === 'number' ? <Text weight="medium">{value || '—'}</Text> : value} />;
-}
+const Fact = defineComponent((props: { label: string; value: VNodeChild }) => () => {
+  const { label, value } = props;
+  return <ItemRow label={label} endContent={typeof value === 'string' || typeof value === 'number' ? <span class="font-medium">{value || '—'}</span> : value} />;
+});
 
 function useMine(empId: string) {
   const db = useDb();
@@ -138,7 +101,8 @@ function useMine(empId: string) {
   return { db, now, visits, todays };
 }
 
-function HomeTab({ empId, goTo }: { empId: string; goTo: (t: TabKey) => void }) {
+const HomeTab = defineComponent((props: { empId: string; goTo: (t: TabKey) => void }) => () => {
+  const { empId, goTo } = props;
   const { db, now, visits, todays } = useMine(empId);
   const emp = db.employees.find((e) => e.id === empId)!;
   const hour = Number(new Date().toLocaleString('en-IN', { ...IST, hour: 'numeric', hour12: false }));
@@ -148,35 +112,45 @@ function HomeTab({ empId, goTo }: { empId: string; goTo: (t: TabKey) => void }) 
   const party = next && db.parties.find((p) => p.id === next.partyId)?.name;
   return (
     <>
+      <Announcements />
       <Block title={`${greeting}, ${emp.name.split(' ')[0]}`}>
-        <Text color="secondary">{dayName(now)}</Text>
+        <span class="text-ink-gray-6">{dayName(now)}</span>
         <DayCard emp={emp} />
       </Block>
-      <Block title="Next visit" actions={next && <Button label={next.date <= now ? 'Open Current' : 'Open Upcoming'} variant="secondary" size="sm" onClick={() => goTo(next.date <= now ? 'current' : 'upcoming')} />}>
-        {next ? (
-          <VStack gap={1}>
-            <Text weight="medium">{next.purpose}</Text>
-            <Text color="secondary">{[next.date === now ? 'Today' : next.date < now ? `Overdue since ${dayName(next.date)}` : dayName(next.date), next.place, party].filter(Boolean).join(' · ')}</Text>
-          </VStack>
-        ) : (
-          <Text color="secondary">Nothing planned. Your manager assigns visits.</Text>
-        )}
-      </Block>
+      {emp.isField && (
+        <Block title="Next visit" actions={next && <Button label={next.date <= now ? 'Open Current' : 'Open Upcoming'} onClick={() => goTo(next.date <= now ? 'current' : 'upcoming')} />}>
+          {next ? (
+            <div class="flex flex-col gap-1">
+              <span class="font-medium">{next.purpose}</span>
+              <span class="text-ink-gray-6">
+                {[next.date === now ? 'Today' : next.date < now ? `Overdue since ${dayName(next.date)}` : dayName(next.date), next.place, party].filter(Boolean).join(' · ')}
+              </span>
+            </div>
+          ) : (
+            <span class="text-ink-gray-6">Nothing planned. Your manager assigns visits.</span>
+          )}
+        </Block>
+      )}
       <Block title="At a glance">
-        <List hasDividers>
-          <Fact label="Planned today" value={String(todays.filter((v) => v.status === 'Planned' && v.date === now).length)} />
-          <Fact label="Done today" value={String(todays.filter((v) => v.status === 'Done').length)} />
-          <Fact label="Overdue" value={String(todays.filter((v) => v.status === 'Planned' && v.date < now).length)} />
+        <ItemList>
+          {emp.isField && (
+            <>
+              <Fact label="Planned today" value={String(todays.filter((v) => v.status === 'Planned' && v.date === now).length)} />
+              <Fact label="Done today" value={String(todays.filter((v) => v.status === 'Done').length)} />
+              <Fact label="Overdue" value={String(todays.filter((v) => v.status === 'Planned' && v.date < now).length)} />
+            </>
+          )}
           <Fact label={`Days worked in ${monthName(now.slice(0, 7))}`} value={String(month.days)} />
           <Fact label="Hours this month" value={hoursText(month.minutes)} />
-          <Fact label="Visits done this month" value={String(month.done)} />
-        </List>
+          {emp.isField && <Fact label="Visits done this month" value={String(month.done)} />}
+        </ItemList>
       </Block>
     </>
   );
-}
+});
 
-function CurrentTab({ empId }: { empId: string }) {
+const CurrentTab = defineComponent((props: { empId: string }) => () => {
+  const { empId } = props;
   const { db, todays } = useMine(empId);
   const emp = db.employees.find((e) => e.id === empId)!;
   return (
@@ -185,20 +159,21 @@ function CurrentTab({ empId }: { empId: string }) {
         <DayCard emp={emp} />
       </Block>
       <Block title="Today's work">
-        <VisitList visits={todays} isLoggedIn={!!openEntry(db, empId)} empty="Nothing assigned for today." />
+        <VisitList visits={todays} canMark isLoggedIn={!!openEntry(db, empId)} empty="Nothing assigned for today." />
       </Block>
     </>
   );
-}
+});
 
-function UpcomingTab({ empId }: { empId: string }) {
+const UpcomingTab = defineComponent((props: { empId: string }) => () => {
+  const { empId } = props;
   const { now, visits } = useMine(empId);
   const coming = visits.filter((v) => v.status === 'Planned' && v.date > now).sort((a, b) => a.date.localeCompare(b.date));
   const dates = [...new Set(coming.map((v) => v.date))];
   if (!dates.length)
     return (
       <Block title="Upcoming">
-        <Text color="secondary">Nothing planned yet. Your manager assigns visits.</Text>
+        <span class="text-ink-gray-6">Nothing planned yet. Your manager assigns visits.</span>
       </Block>
     );
   return dates.map((d) => (
@@ -206,377 +181,337 @@ function UpcomingTab({ empId }: { empId: string }) {
       <VisitList visits={coming.filter((v) => v.date === d)} empty="" />
     </Block>
   ));
-}
+});
 
-function HistoryTab({ empId }: { empId: string }) {
-  const { now, visits } = useMine(empId);
-  const [from, setFrom] = useState(addDays(now, -30));
-  const [to, setTo] = useState(now);
-  const past = visits
-    .filter((v) => v.date >= from && v.date <= to && (v.status !== 'Planned' || v.date < now))
-    .sort((a, b) => b.date.localeCompare(a.date) || (b.doneAt ?? '').localeCompare(a.doneAt ?? ''));
-  return (
-    <Block title="Work history">
-      <Grid columns={{ minWidth: 220, max: 2 }} gap={3}>
-        <DateField label="From" value={from} onChange={setFrom} />
-        <DateField label="To" value={to} onChange={setTo} />
-      </Grid>
-      <Text color="secondary">
-        {past.filter((v) => v.status === 'Done').length} done · {past.filter((v) => v.status === 'Planned').length} missed · {past.filter((v) => v.status === 'Cancelled').length} cancelled
-      </Text>
-      <VisitList visits={past} empty="No visits in these dates." />
-    </Block>
-  );
-}
+const HistoryTab = defineComponent((props: { empId: string }) => {
+  const { now } = useMine(props.empId);
+  const from = shallowRef(addDays(now, -30));
+  const to = shallowRef(now);
+  return () => {
+    const { empId } = props;
+    const { now, visits } = useMine(empId);
+    const past = visits
+      .filter((v) => v.date >= from.value && v.date <= to.value && (v.status !== 'Planned' || v.date < now))
+      .sort((a, b) => b.date.localeCompare(a.date) || (b.doneAt ?? '').localeCompare(a.doneAt ?? ''));
+    return (
+      <Block title="Work history">
+        <div class="grid gap-3 sm:grid-cols-2">
+          <DateField label="From" value={from.value} onChange={(v) => (from.value = v)} />
+          <DateField label="To" value={to.value} onChange={(v) => (to.value = v)} />
+        </div>
+        <span class="text-ink-gray-6">
+          {past.filter((v) => v.status === 'Done').length} done · {past.filter((v) => v.status === 'Planned').length} missed · {past.filter((v) => v.status === 'Cancelled').length} cancelled
+        </span>
+        <VisitList visits={past} empty="No visits in these dates." />
+      </Block>
+    );
+  };
+});
 
-function LogsTab({ empId }: { empId: string }) {
-  const { db, now } = useMine(empId);
-  const [month, setMonth] = useState(now.slice(0, 7));
-  const months = Array.from({ length: 12 }, (_, i) => {
-    const d = new Date(`${now.slice(0, 7)}-15T00:00:00Z`);
-    d.setUTCMonth(d.getUTCMonth() - i);
-    return d.toISOString().slice(0, 7);
-  });
-  const s = monthStats(db, empId, month);
-  const emp = db.employees.find((e) => e.id === empId)!;
-  return (
-    <Block title="Log in and log out">
-      <Selector label="Month" value={month} onChange={(v) => setMonth(v ?? month)} options={months.map((m) => ({ value: m, label: monthName(m) }))} />
-      <Text weight="medium">
-        {s.days} days · {hoursText(s.minutes)}
-        {s.notLoggedOut ? ` · ${s.notLoggedOut} not logged out` : ''}
-      </Text>
-      <DataTable
-        columns={['Date', 'Log in', 'Log in location', 'Log out', 'Log out location', 'Hours', 'Note']}
-        rows={rows(db.attendance.filter((a) => a.employeeId === empId && a.date.startsWith(month)), () => emp.name, false)}
-        empty="No days logged this month"
-      />
-    </Block>
-  );
-}
+const LogsTab = defineComponent((props: { empId: string }) => {
+  const { now } = useMine(props.empId);
+  const month = shallowRef(now.slice(0, 7));
+  return () => {
+    const { empId } = props;
+    const { db } = useMine(empId);
+    const s = monthStats(db, empId, month.value);
+    const emp = db.employees.find((e) => e.id === empId)!;
+    return (
+      <>
+      <MyMonth emp={emp} />
+      <MyRequests emp={emp} />
+      <Block title="Log in and log out">
+        <MonthField value={month.value} onChange={(v) => (month.value = v)} />
+        <span class="font-medium">
+          {s.days} days · {hoursText(s.minutes)}
+          {s.notLoggedOut ? ` · ${s.notLoggedOut} not logged out` : ''}
+        </span>
+        <DataTable
+          columns={['Date', 'Log in', 'Log in location', 'Log out', 'Log out location', 'Hours', 'Note']}
+          rows={rows(
+            db.attendance.filter((a) => a.employeeId === empId && a.date.startsWith(month.value)),
+            () => emp.name,
+            false,
+          )}
+          empty="No days logged this month"
+        />
+      </Block>
+      </>
+    );
+  };
+});
 
-function ProfileTab({ empId, onSwitch }: { empId: string; onSwitch: () => void }) {
+const ProfileTab = defineComponent((props: { empId: string; onSignOut: () => void }) => () => {
+  const { empId, onSignOut } = props;
   const { db, now } = useMine(empId);
   const emp = db.employees.find((e) => e.id === empId)!;
   const dep = findCode(db, 'departments', emp.departmentCode);
   const boss = db.employees.find((e) => e.id === emp.reportsTo);
-  const phone = (p?: string) => (p ? <Link href={`tel:${p}`}>{p}</Link> : <Text color="secondary">—</Text>);
+  const phone = (p?: string) =>
+    p ? (
+      <a class="text-ink-blue-link hover:underline" href={`tel:${p}`}>
+        {p}
+      </a>
+    ) : (
+      <span class="text-ink-gray-6">—</span>
+    );
   const s = monthStats(db, empId, now.slice(0, 7));
   return (
     <>
       <Block title="My details">
-        <List hasDividers>
+        <ItemList>
           <Detail label="Employee code" value={emp.code} />
           <Detail label="Phone" value={phone(emp.phone)} />
           <Detail label="Designation" value={findCode(db, 'designations', emp.designationCode)?.name ?? emp.designation} />
+          <Detail label="ERP role" value={emp.role && roleLabel(db, emp.role)} />
           <Detail label="Department" value={dep?.name ?? ''} />
           <Detail label="Department head" value={String(dep?.head ?? '')} />
           <Detail label="Base city" value={emp.baseCity ?? ''} />
-          <Detail label="Reports to" value={boss ? <VStack gap={0}><Text weight="medium">{boss.name}</Text>{phone(boss.phone)}</VStack> : ''} />
-          <Detail label="Joined on" value={emp.joinedOn ? new Date(`${emp.joinedOn}T00:00:00+05:30`).toLocaleDateString('en-IN', { ...IST, day: 'numeric', month: 'short', year: 'numeric' }) : ''} />
-          <Detail label="Emergency contact" value={emp.emergencyName ? <VStack gap={0}><Text weight="medium">{emp.emergencyName}</Text>{phone(emp.emergencyPhone)}</VStack> : ''} />
-        </List>
-        <Text color="secondary">Something wrong? Ask your manager to correct it in Employees.</Text>
-      </Block>
-      <Block title={monthName(now.slice(0, 7))}>
-        <List hasDividers>
-          <Fact label="Days worked" value={String(s.days)} />
-          <Fact label="Hours" value={hoursText(s.minutes)} />
-          <Fact label="Visits done" value={String(s.done)} />
-          <Fact label="Visits missed" value={String(s.missed)} />
-        </List>
-      </Block>
-      <Button label="Not you? Switch person" variant="secondary" onClick={onSwitch} />
-    </>
-  );
-}
-
-/** Draws the stamp lines in a dark band across the bottom of the photo, sized to the photo's width. */
-function drawStamp(canvas: HTMLCanvasElement, lines: string[]) {
-  const g = canvas.getContext('2d')!;
-  const size = Math.max(12, Math.round(canvas.width / 36));
-  const pad = Math.round(size * 0.6);
-  const band = lines.length * size * 1.3 + pad * 2;
-  g.fillStyle = 'rgba(0, 0, 0, 0.6)';
-  g.fillRect(0, canvas.height - band, canvas.width, band);
-  g.fillStyle = 'white';
-  g.font = `600 ${size}px sans-serif`;
-  g.textBaseline = 'top';
-  lines.forEach((line, i) => g.fillText(line, pad, canvas.height - band + pad + i * size * 1.3, canvas.width - pad * 2));
-}
-
-/**
- * Live camera for proof photos. The photo is taken from the camera's own picture, so the gallery can't be used,
- * and the time, GPS position and employee are stamped onto it the moment it is taken.
- * Saved as a small JPEG data: URL (longest side 800 px) so it fits in the browser's storage.
- * shortcut: photos live in localStorage (about 5 MB, roughly 60–100 photos); move them to a server or IndexedDB before real use.
- */
-function CameraCapture({ photo, who, onPhoto }: { photo: string; who: string; onPhoto: (photo: string, fix?: GeoFix) => void }) {
-  const video = useRef<HTMLVideoElement>(null);
-  const [error, setError] = useState('');
-  const [isLive, setIsLive] = useState(false);
-  const [isLocating, setIsLocating] = useState(false);
-  const [locError, setLocError] = useState('');
-  useEffect(() => {
-    if (photo) return; // the camera is off while a taken photo is shown
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setError('This browser cannot open the camera. On a phone the app must be opened over https.');
-      return;
-    }
-    let stream: MediaStream | undefined;
-    let isGone = false;
-    navigator.mediaDevices
-      .getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false })
-      .then((s) => {
-        if (isGone || !video.current) return s.getTracks().forEach((t) => t.stop());
-        stream = s;
-        video.current.srcObject = s;
-        setError('');
-        setIsLive(true);
-      })
-      .catch((e: DOMException) => setError(e.name === 'NotAllowedError' ? 'The camera was not allowed. Allow the camera for this site and try again.' : 'No camera was found. Use a phone with a camera.'));
-    return () => {
-      isGone = true;
-      stream?.getTracks().forEach((t) => t.stop());
-      setIsLive(false);
-    };
-  }, [photo]);
-  const snap = async () => {
-    const v = video.current;
-    if (!v?.videoWidth) return;
-    // Freeze the frame first, so the photo is the moment the button was pressed.
-    const at = new Date().toISOString();
-    const k = Math.min(1, 800 / Math.max(v.videoWidth, v.videoHeight));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.round(v.videoWidth * k);
-    canvas.height = Math.round(v.videoHeight * k);
-    canvas.getContext('2d')!.drawImage(v, 0, 0, canvas.width, canvas.height);
-    setLocError('');
-    setIsLocating(true);
-    const fix = await getFix();
-    setIsLocating(false);
-    if (!hasFix(fix)) {
-      setLocError(`${fix.error}. The photo needs your location stamped on it: allow location for this site and take it again.`);
-      return;
-    }
-    drawStamp(canvas, proofStamp(at, fix, who));
-    onPhoto(canvas.toDataURL('image/jpeg', 0.7), fix);
-  };
-  return (
-    <VStack gap={2}>
-      <Text weight="medium">Photo</Text>
-      <Text color="secondary">Take a photo at the place with the camera as proof of work. The time and your location are stamped on it.</Text>
-      {photo ? (
-        <>
-          <img src={photo} alt="Photo to be saved, stamped with time and location" className="max-h-56 w-auto self-start rounded-md" />
-          <Button label="Retake" tooltip="Take the photo again" variant="secondary" onClick={() => onPhoto('')} />
-        </>
-      ) : error ? (
-        <Banner status="error" title="Can't open the camera" description={error} />
-      ) : (
-        <>
-          <video ref={video} autoPlay playsInline muted aria-label="Camera view" className="max-h-56 w-full rounded-md object-cover" />
-          {locError && <Banner status="error" title="Location not found" description={locError} />}
-          <Button
-            label={isLocating ? 'Getting your location…' : isLive ? 'Take photo' : 'Opening camera…'}
-            tooltip="Take the proof photo now; the time and your location are stamped on it"
-            variant="secondary"
-            isDisabled={!isLive || isLocating}
-            onClick={snap}
-          />
-        </>
-      )}
-    </VStack>
-  );
-}
-
-/** A thumbnail of the proof photo, with a button that opens it full size. */
-export function PhotoProof({ photo, title }: { photo: string; title: string }) {
-  const [isOpen, setIsOpen] = useState(false);
-  return (
-    <>
-      <VStack gap={1} hAlign="start">
-        <img src={photo} alt={`Proof photo for ${title}`} className="h-16 w-auto rounded-md" />
-        <Button label="View photo" tooltip="Open the proof photo full size" variant="ghost" size="sm" onClick={() => setIsOpen(true)} />
-      </VStack>
-      <Dialog isOpen={isOpen} onOpenChange={setIsOpen} width={640}>
-        <Layout
-          header={<DialogHeader title={`Proof: ${title}`} onOpenChange={setIsOpen} />}
-          content={
-            <LayoutContent padding={4}>
-              <img src={photo} alt={`Proof photo for ${title}`} className="h-auto w-full rounded-md" />
-            </LayoutContent>
-          }
-        />
-      </Dialog>
-    </>
-  );
-}
-
-/** Visits with their place, purpose and party; when isLoggedIn is given, planned ones can be marked done. */
-function VisitList({ visits, isLoggedIn, empty }: { visits: Visit[]; isLoggedIn?: boolean; empty: string }) {
-  const db = useDb();
-  const { run, alert } = useAction();
-  const [doing, setDoing] = useState<Visit | null>(null);
-  const [outcome, setOutcome] = useState('');
-  const [photo, setPhoto] = useState('');
-  // The location stamped on the photo is the one recorded, so the two always match.
-  const [fix, setFix] = useState<GeoFix>({ error: 'No photo yet' });
-  const party = (id?: string) => db.parties.find((p) => p.id === id)?.name;
-  const employee = (id: string) => db.employees.find((e) => e.id === id);
-  const finish = () => {
-    if (doing && run((d, r) => completeVisit(d, r, doing.id, fix, outcome, photo))) setDoing(null);
-  };
-  if (!visits.length) return <Text color="secondary">{empty}</Text>;
-  const canMark = isLoggedIn !== undefined;
-  return (
-    <VStack gap={2}>
-      {!doing && alert}
-      <List hasDividers>
-        {visits.map((v) => (
-          <Item
-            key={v.id}
-            label={v.purpose}
-            labelLines={3}
-            description={
-              <VStack gap={1}>
-                <Text color="secondary">{[v.date === today() ? 'Today' : v.date, v.place, party(v.partyId)].filter(Boolean).join(' · ')}</Text>
-                {v.status === 'Done' && (
-                  <Text color="secondary">
-                    Done {v.doneAt ? timeOf(v.doneAt) : ''}
-                    {v.outcome ? ` · ${v.outcome}` : ''}
-                  </Text>
-                )}
-                {v.status === 'Done' && <Place fix={v.doneLoc} />}
-                {v.status === 'Done' && v.photo && <PhotoProof photo={v.photo} title={v.purpose} />}
-                {v.status === 'Cancelled' && v.cancelReason && <Text color="secondary">Cancelled: {v.cancelReason}</Text>}
-              </VStack>
-            }
-            endContent={
-              v.status === 'Planned' && canMark ? (
-                <Button
-                  label={isLoggedIn ? 'Mark done' : 'Log in first'}
-                  tooltip={isLoggedIn ? 'Record that this visit is done, with a photo and your location as proof' : 'Log in for the day before marking visits done'}
-                  size="sm"
-                  isDisabled={!isLoggedIn}
-                  onClick={() => {
-                    setOutcome('');
-                    setPhoto('');
-                    setFix({ error: 'No photo yet' });
-                    setDoing(v);
-                  }}
-                />
+          <Detail
+            label="Reports to"
+            value={
+              boss ? (
+                <div class="flex flex-col gap-0">
+                  <span class="font-medium">{boss.name}</span>
+                  {phone(boss.phone)}
+                </div>
               ) : (
-                <StatusLabel status={v.status === 'Planned' && v.date < today() ? 'Missed' : v.status} />
+                ''
               )
             }
           />
-        ))}
-      </List>
-      <EditDialog title={`Done: ${doing?.purpose ?? ''}`} isOpen={doing !== null} onClose={() => setDoing(null)} onSave={finish} alert={doing && alert}>
-        {doing && (
-          <CameraCapture
-            photo={photo}
-            who={[employee(doing.employeeId)?.name, employee(doing.employeeId)?.code, doing.place].filter(Boolean).join(' · ')}
-            onPhoto={(p, f) => {
-              setPhoto(p);
-              setFix(f ?? { error: 'No photo yet' });
-            }}
+          <Detail label="Joined on" value={emp.joinedOn ? new Date(`${emp.joinedOn}T00:00:00+05:30`).toLocaleDateString('en-IN', { ...IST, day: 'numeric', month: 'short', year: 'numeric' }) : ''} />
+          <Detail
+            label="Emergency contact"
+            value={
+              emp.emergencyName ? (
+                <div class="flex flex-col gap-0">
+                  <span class="font-medium">{emp.emergencyName}</span>
+                  {phone(emp.emergencyPhone)}
+                </div>
+              ) : (
+                ''
+              )
+            }
           />
-        )}
-        <TextInput label="Outcome" isOptional description="What happened, e.g. bought 40 bags at ₹182/kg" value={outcome} onChange={setOutcome} />
-      </EditDialog>
-    </VStack>
+        </ItemList>
+        <span class="text-ink-gray-6">Something wrong? Ask your manager to correct it in Employees.</span>
+      </Block>
+      <Block title={monthName(now.slice(0, 7))}>
+        <ItemList>
+          <Fact label="Days worked" value={String(s.days)} />
+          <Fact label="Hours" value={hoursText(s.minutes)} />
+          {emp.isField && <Fact label="Visits done" value={String(s.done)} />}
+          {emp.isField && <Fact label="Visits missed" value={String(s.missed)} />}
+        </ItemList>
+      </Block>
+      <Documents emp={emp} isOwn />
+      {!emp.isField && <Button label="Open the ERP" tooltip="Purchase, sales, stock and the other pages your role may use" route="/" />}
+      <Button label="Sign out" tooltip="Leave this phone. It does not log you out for the day" onClick={onSignOut} />
+    </>
   );
-}
+});
+
+/** Visits with their place, purpose and party; with canMark, planned ones can be marked done. */
+const VisitList = defineComponent((props: { visits: Visit[]; canMark?: boolean; isLoggedIn?: boolean; empty: string }) => {
+  const { run, alert } = useAction();
+  const doing = shallowRef<Visit | null>(null);
+  const outcome = shallowRef('');
+  const photo = shallowRef('');
+  const fix = shallowRef<GeoFix>({ error: 'No photo yet' });
+  return () => {
+    const { visits, canMark, isLoggedIn, empty } = props;
+    const db = useDb();
+    const party = (id?: string) => db.parties.find((p) => p.id === id)?.name;
+    const employee = (id: string) => db.employees.find((e) => e.id === id);
+    const finish = () => {
+      const v = doing.value;
+      if (v && run((d, r, me) => completeVisit(d, r, me, v.id, fix.value, outcome.value, photo.value))) doing.value = null;
+    };
+    if (!visits.length) return <span class="text-ink-gray-6">{empty}</span>;
+    return (
+      <div class="flex flex-col gap-2">
+        {!doing.value && alert()}
+        <ItemList>
+          {visits.map((v) => (
+            <ItemRow
+              key={v.id}
+              label={v.purpose}
+              description={
+                <div class="flex flex-col gap-1">
+                  <span class="text-ink-gray-6">{[v.date === today() ? 'Today' : v.date, v.place, party(v.partyId)].filter(Boolean).join(' · ')}</span>
+                  {v.status === 'Done' && (
+                    <span class="text-ink-gray-6">
+                      Done {v.doneAt ? timeOf(v.doneAt) : ''}
+                      {v.outcome ? ` · ${v.outcome}` : ''}
+                    </span>
+                  )}
+                  {v.status === 'Done' && <Place fix={v.doneLoc} />}
+                  {v.status === 'Done' && v.photo && <PhotoProof photo={v.photo} title={v.purpose} />}
+                  {v.status === 'Cancelled' && v.cancelReason && <span class="text-ink-gray-6">Cancelled: {v.cancelReason}</span>}
+                </div>
+              }
+              endContent={
+                v.status === 'Planned' && canMark ? (
+                  <Button
+                    label={isLoggedIn ? 'Mark done' : 'Log in first'}
+                    tooltip={isLoggedIn ? 'Record that this visit is done, with a photo and your location as proof' : 'Log in for the day before marking visits done'}
+                    disabled={!isLoggedIn}
+                    onClick={() => {
+                      outcome.value = '';
+                      photo.value = '';
+                      fix.value = { error: 'No photo yet' };
+                      doing.value = v;
+                    }}
+                  />
+                ) : (
+                  <StatusLabel status={v.status === 'Planned' && v.date < today() ? 'Missed' : v.status} />
+                )
+              }
+            />
+          ))}
+        </ItemList>
+        <EditDialog title={`Done: ${doing.value?.purpose ?? ''}`} isOpen={doing.value !== null} onClose={() => (doing.value = null)} onSave={finish} alert={doing.value && alert()}>
+          {doing.value && (
+            <CameraCapture
+              photo={photo.value}
+              who={[employee(doing.value.employeeId)?.name, employee(doing.value.employeeId)?.code, doing.value.place].filter(Boolean).join(' · ')}
+              onPhoto={(p, f) => {
+                photo.value = p;
+                fix.value = f ?? { error: 'No photo yet' };
+              }}
+            />
+          )}
+          <TextField label="Outcome" isOptional description="What happened, e.g. bought 40 bags at ₹182/kg" value={outcome.value} onChange={(v) => (outcome.value = v)} />
+        </EditDialog>
+      </div>
+    );
+  };
+});
 
 const blankVisit = (): VisitInput => ({ employeeId: '', date: today(), place: '', purpose: '' });
 
 /** #/visits: managers assign field work and see what was done, when and where. */
-export function VisitsPage() {
-  const db = useDb();
-  const canEdit = useCan('hr.manage');
+export const VisitsPage = defineComponent(() => {
   const { run, alert } = useAction();
   const reason = useReasonDialog();
-  const [editing, setEditing] = useState<{ id?: string; form: VisitInput } | null>(null);
-  const [from, setFrom] = useState(addDays(today(), -7));
-  const [to, setTo] = useState(addDays(today(), 7));
-  const [who, setWho] = useState('');
-  const [status, setStatus] = useState('');
-  const set = (patch: Partial<VisitInput>) => setEditing((e) => e && { ...e, form: { ...e.form, ...patch } });
-  const save = () => {
-    if (editing && run((d, r) => saveVisit(d, r, editing.form, editing.id))) setEditing(null);
-  };
-  const name = (id: string) => db.employees.find((e) => e.id === id)?.name ?? '—';
-  const party = (id?: string) => db.parties.find((p) => p.id === id)?.name ?? '';
-  const list = db.visits
-    .filter((v) => v.date >= from && v.date <= to && (!who || v.employeeId === who) && (!status || v.status === status))
-    .sort((a, b) => a.date.localeCompare(b.date) || name(a.employeeId).localeCompare(name(b.employeeId)));
-  const f = editing?.form;
-  return (
-    <Page
-      title="Field visits"
-      subtitle="Work assigned to field staff. They see it on their phone screen and mark it done with a photo and their location as proof."
-      actions={canEdit && <Button label="Assign visit" tooltip="Give a field employee a place to visit and what to do there" variant="primary" onClick={() => setEditing({ form: blankVisit() })} />}>
-      {!editing && alert}
-      <Grid columns={{ minWidth: 180, max: 4 }} gap={4}>
-        <DateField label="From" value={from} onChange={setFrom} />
-        <DateField label="To" value={to} onChange={setTo} />
-        <Selector hasClear label="Employee" value={who || null} onChange={(v) => setWho(v ?? '')} options={db.employees.filter((e) => e.isField).map((e) => ({ value: e.id, label: e.name, description: e.code }))} />
-        <Selector hasClear label="Status" value={status || null} onChange={(v) => setStatus(v ?? '')} options={['Planned', 'Done', 'Cancelled']} />
-      </Grid>
-      <DataTable
-        columns={['Date', 'Employee', 'Place', 'Supplier / customer', 'Purpose', 'Status', 'Done at', 'Location', 'Photo', 'Outcome', '']}
-        empty="No visits in these dates"
-        emptyHint={canEdit ? 'Assign one with Assign visit.' : undefined}
-        rows={list.map((v) => ({
-          key: v.id,
-          cells: [
-            v.date, name(v.employeeId), v.place, party(v.partyId) || '—', v.purpose,
-            v.status === 'Planned' && v.date < today() ? <StatusLabel status="Overdue" /> : <StatusLabel status={v.status} />,
-            v.doneAt ? timeOf(v.doneAt) : '—',
-            v.status === 'Done' ? <Place fix={v.doneLoc} /> : '—',
-            v.photo ? <PhotoProof photo={v.photo} title={v.purpose} /> : '—',
-            v.outcome ?? v.cancelReason ?? '',
-            canEdit && v.status === 'Planned' ? (
-              <HStack gap={1}>
-                <Button label="Edit" tooltip={ACTION_HELP['Edit']} variant="ghost" size="sm" onClick={() => setEditing({ id: v.id, form: { employeeId: v.employeeId, date: v.date, place: v.place, partyId: v.partyId, purpose: v.purpose } })} />
-                <Button label="Cancel" tooltip="Cancel this visit; a reason is needed" variant="ghost" size="sm" onClick={() => reason.ask(`Cancel visit: ${v.purpose}`, (why) => run((d, r) => cancelVisit(d, r, v.id, why)))} />
-              </HStack>
-            ) : null,
-          ],
-        }))}
-      />
-      <EditDialog title={editing?.id ? 'Edit visit' : 'Assign visit'} isOpen={editing !== null} onClose={() => setEditing(null)} onSave={save} alert={editing && alert}>
-        {f && (
+  const editing = shallowRef<{ id?: string; form: VisitInput } | null>(null);
+  const from = shallowRef(addDays(today(), -7));
+  const to = shallowRef(addDays(today(), 7));
+  const who = shallowRef('');
+  const status = shallowRef('');
+  return () => {
+    const db = useDb();
+    const canEdit = useCan('hr.manage');
+    const set = (patch: Partial<VisitInput>) => (editing.value = editing.value && { ...editing.value, form: { ...editing.value.form, ...patch } });
+    const save = () => {
+      const e = editing.value;
+      if (e && run((d, r) => saveVisit(d, r, e.form, e.id))) editing.value = null;
+    };
+    const name = (id: string) => db.employees.find((e) => e.id === id)?.name ?? '—';
+    const party = (id?: string) => db.parties.find((p) => p.id === id)?.name ?? '';
+    const list = db.visits
+      .filter((v) => v.date >= from.value && v.date <= to.value && (!who.value || v.employeeId === who.value) && (!status.value || v.status === status.value))
+      .sort((a, b) => a.date.localeCompare(b.date) || name(a.employeeId).localeCompare(name(b.employeeId)));
+    const f = editing.value?.form;
+    return (
+      <Page
+        title="Field visits"
+        subtitle="Work assigned to field staff. They see it on their phone screen and mark it done with a photo and their location as proof."
+        actions={
           <>
-            <Selector label="Employee" value={f.employeeId || undefined} onChange={(v) => set({ employeeId: v ?? '' })} options={db.employees.filter((e) => e.active && e.isField).map((e) => ({ value: e.id, label: e.name, description: findCode(db, 'designations', e.designationCode)?.name ?? e.designation }))} />
-            <DateField label="Date" value={f.date} onChange={(v) => set({ date: v })} />
-            <Selector
-              hasClear
-              label="Supplier / customer"
-              description="Optional; fills in the place with their city"
-              value={f.partyId ?? null}
-              onChange={(v) => {
-                const p = db.parties.find((x) => x.id === v);
-                set({ partyId: v ?? undefined, ...(p && !f.place ? { place: p.city } : {}) });
-              }}
-              options={db.parties.filter((p) => p.active).map((p) => ({ value: p.id, label: p.name, description: `${p.kind} · ${p.city}` }))}
-            />
-            <Selector
-              hasClear
-              label="Known place"
-              description="Optional; picks the place from Address codes"
-              value={activeCodes(db, 'addresses').find((a) => a.name === f.place)?.code ?? null}
-              onChange={(v) => set({ place: activeCodes(db, 'addresses').find((a) => a.code === v)?.name ?? f.place })}
-              options={activeCodes(db, 'addresses').map((a) => ({ value: a.code, label: a.name, description: String(a.city) }))}
-            />
-            <TextInput label="Place" isRequired value={f.place} onChange={(v) => set({ place: v })} />
-            <TextInput label="Purpose" isRequired description="What to do there, e.g. inspect Teja lots, collect payment" value={f.purpose} onChange={(v) => set({ purpose: v })} />
+            <Button label="Open phone screen" tooltip="The phone screen where staff sign in, log in and out, and see their visits" route="/field" />
+            <Button label="Routes & travel" tooltip="Where each person went, and the km" route="/visits/travel" />
+            {canEdit && <Button label="Assign visit" tooltip="Give a field employee a place to visit and what to do there" onClick={() => (editing.value = { form: blankVisit() })} variant="solid" />}
           </>
-        )}
-      </EditDialog>
-      {reason.element}
-    </Page>
-  );
-}
+        }>
+        {!editing.value && alert()}
+        <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <DateField label="From" value={from.value} onChange={(v) => (from.value = v)} />
+          <DateField label="To" value={to.value} onChange={(v) => (to.value = v)} />
+          <SelectField
+            hasClear
+            label="Employee"
+            value={who.value || null}
+            onChange={(v) => (who.value = v ?? '')}
+            options={db.employees.filter((e) => e.isField).map((e) => ({ value: e.id, label: e.name, description: e.code }))}
+          />
+          <SelectField hasClear label="Status" value={status.value || null} onChange={(v) => (status.value = v ?? '')} options={['Planned', 'Done', 'Cancelled']} />
+        </div>
+        <DataTable
+          columns={['Date', 'Employee', 'Place', 'Supplier / customer', 'Purpose', 'Status', 'Done at', 'Location', 'Photo', 'Outcome', '']}
+          empty="No visits in these dates"
+          emptyHint={canEdit ? 'Assign one with Assign visit.' : undefined}
+          rows={list.map((v) => ({
+            key: v.id,
+            cells: [
+              v.date,
+              name(v.employeeId),
+              v.place,
+              party(v.partyId) || '—',
+              v.purpose,
+              v.status === 'Planned' && v.date < today() ? <StatusLabel status="Overdue" /> : <StatusLabel status={v.status} />,
+              v.doneAt ? timeOf(v.doneAt) : '—',
+              v.status === 'Done' ? <Place fix={v.doneLoc} /> : '—',
+              v.photo ? <PhotoProof photo={v.photo} title={v.purpose} /> : '—',
+              v.outcome ?? v.cancelReason ?? '',
+              canEdit && v.status === 'Planned' ? (
+                <div class="flex gap-1 items-center">
+                  <Button
+                    label="Edit"
+                    tooltip={ACTION_HELP['Edit']}
+                    onClick={() => (editing.value = { id: v.id, form: { employeeId: v.employeeId, date: v.date, place: v.place, partyId: v.partyId, purpose: v.purpose } })}
+                    variant="ghost"
+                  />
+                  <Button
+                    label="Cancel"
+                    tooltip="Cancel this visit; a reason is needed"
+                    onClick={() => reason.ask(`Cancel visit: ${v.purpose}`, (why) => run((d, r) => cancelVisit(d, r, v.id, why)))}
+                    variant="ghost"
+                  />
+                </div>
+              ) : null,
+            ],
+          }))}
+        />
+        <EditDialog title={editing.value?.id ? 'Edit visit' : 'Assign visit'} isOpen={editing.value !== null} onClose={() => (editing.value = null)} onSave={save} alert={editing.value && alert()}>
+          {f && (
+            <>
+              <SelectField
+                label="Employee"
+                value={f.employeeId || undefined}
+                onChange={(v) => set({ employeeId: v ?? '' })}
+                options={db.employees
+                  .filter((e) => e.active && e.isField)
+                  .map((e) => ({ value: e.id, label: e.name, description: findCode(db, 'designations', e.designationCode)?.name ?? e.designation }))}
+              />
+              <DateField label="Date" value={f.date} onChange={(v) => set({ date: v })} />
+              <SelectField
+                hasClear
+                label="Supplier / customer"
+                description="Optional; fills in the place with their city"
+                value={f.partyId ?? null}
+                onChange={(v) => {
+                  const p = db.parties.find((x) => x.id === v);
+                  set({ partyId: v ?? undefined, ...(p && !f.place ? { place: p.city } : {}) });
+                }}
+                options={db.parties.filter((p) => p.active).map((p) => ({ value: p.id, label: p.name, description: `${p.kind} · ${p.city}` }))}
+              />
+              <SelectField
+                hasClear
+                label="Known place"
+                description="Optional; picks the place from Address codes"
+                value={activeCodes(db, 'addresses').find((a) => a.name === f.place)?.code ?? null}
+                onChange={(v) => set({ place: activeCodes(db, 'addresses').find((a) => a.code === v)?.name ?? f.place })}
+                options={activeCodes(db, 'addresses').map((a) => ({ value: a.code, label: a.name, description: String(a.city) }))}
+              />
+              <TextField label="Place" isRequired value={f.place} onChange={(v) => set({ place: v })} />
+              <TextField label="Purpose" isRequired description="What to do there, e.g. inspect Teja lots, collect payment" value={f.purpose} onChange={(v) => set({ purpose: v })} />
+            </>
+          )}
+        </EditDialog>
+        {reason.element()}
+      </Page>
+    );
+  };
+});
